@@ -7393,6 +7393,177 @@ function lcSeason() {
 }
 const lcRec = r => !r ? "–" : `${r.w}–${r.l}${r.p ? `–${r.p}` : ""}, <span class="${r.u >= 0 ? "pos" : "neg"}">${r.u >= 0 ? "+" : "−"}${Math.abs(r.u).toFixed(1)}u</span>`;
 const lcBox = (k, on) => `<input type="checkbox" class="lcbox" data-k="${k}"${on ? " checked" : ""}>`;
+// ════ Dec 3: the "Lean master checklist 2026–27" additions (display only: nothing here changes Raw P, the Final tab or PLAY / PASS) ════
+// §8 lean projected score ladder · §7 shrunk opponent splits · §11 Edge Monitor · §10 probability table · §14 qualification gates · §2 A–N audit
+const EM_T = { margin: [0.40, 0.70], total: [0.40, 0.70], team: [0.30, 0.50], pp: [4, 7] };   // the doc's Standard / High thresholds
+const emCls = (v, T) => v == null || isNaN(v) ? "–" : v >= T[1] ? "High" : v >= T[0] ? "Standard" : "PASS";
+const emEv = (p, pu, o) => isNaN(o) || p == null ? NaN : p * (o > 0 ? o / 100 : 100 / -o) - (1 - p - (pu || 0));
+const emPay = o => o > 0 ? o / 100 : 100 / -o;
+// §8: each team's goals built up row by row. The model multiplies, so each multiplier is turned into the goals it adds at its step.
+function emLadder(g, C) {
+  const { fc, P } = C, F = fc.F, Lp = fc.L.parts, D = fc.D, W = done(g) ? g.w : 999;
+  const B = NFW.forecast(g, { base: true }) || fc, k = fc.L.k || 1;
+  const side = (x5, xp, xs, fin, gk, lin, sch) => { const base = F.c * (x5 + xp + xs); let run = base; const step = m => { const d = run * (m - 1); run *= m; return d; };
+    const r = { x5: F.c * x5, xp: F.c * xp, xs: F.c * xs, fin: step(fin), gk: step(gk), lin: step(lin), sch: step(sch) }; r.reg = run; return r; };
+  const a = side(Lp.xa5, Lp.xap, Lp.xas, Lp.A.F, fc.GH.f, fc.LA.fo * fc.LH.ag, fc.SA.fo * fc.SH.ag);
+  const h = side(Lp.xh5, Lp.xhp, Lp.xhs, Lp.H.F, fc.GA.f, fc.LH.fo * fc.LA.ag, fc.SH.fo * fc.SA.ag);
+  a.full = B.D.ea; h.full = B.D.eh; a.en = a.full - a.reg; h.en = h.full - h.reg; a.cal = D.ea - a.full; h.cal = D.eh - h.full; a.fin2 = D.ea; h.fin2 = D.eh;
+  const nv = P && P.ml && !isNaN(P.ml[0]) && !isNaN(P.ml[1]) ? NFW.noVig(P.ml[0], P.ml[1]) : null, imp = P && P.tot && nv ? ndImplied(P.tot.L, nv[1]) : null;
+  const w = NFW.blendW("tot", W);
+  if (imp) { a.mkt = imp.la; h.mkt = imp.lh; const ww = w == null ? 0 : w; a.bl = ww * D.ea + (1 - ww) * imp.la; h.bl = ww * D.eh + (1 - ww) * imp.lh; }
+  return { a, h, k, w, imp, nv };
+}
+// §7: venue and opponent-type splits, shrunk toward the team's overall rate: n ÷ (n + 10) × split + 10 ÷ (n + 10) × overall
+const EM_K = 10;
+function emSplits(g, C) {
+  const { fc } = C, F = fc.F, A = g.a, H = g.h, day = NFW.etDay(g), L60 = 60 * F.L5, m5 = F.m5g;
+  const type = nhlDivOf(A) === nhlDivOf(H) ? "div" : nhlConfOf(A) === nhlConfOf(H) ? "conf" : "non";
+  const typeName = { div: "divisional", conf: "same conference, other division", non: "non-conference" }[type];
+  const isType = (t, o) => type === "div" ? nhlDivOf(o) === nhlDivOf(t) : type === "conf" ? nhlConfOf(o) === nhlConfOf(t) && nhlDivOf(o) !== nhlDivOf(t) : nhlConfOf(o) !== nhlConfOf(t);
+  const one = (t, home) => { const L = ndGames(t, day), all = ndRates(L), ven = ndRates(L.filter(r => r.home === home)), vt = ndRates(L.filter(r => r.home === home && isType(t, r.opp))), ty = ndRates(L.filter(r => isType(t, r.opp)));
+    const shr = (R, base) => { const n = R.n, s = n / (n + EM_K); return { n, f: n ? s * R.xgf60 + (1 - s) * base.f : base.f, a: n ? s * R.xga60 + (1 - s) * base.a : base.a, rf: R.xgf60, ra: R.xga60 }; };
+    const o = { f: all.xgf60, a: all.xga60 }, v = shr(ven, o), x = shr(vt, v);
+    return { all, o, v, x, ty: shr(ty, o) }; };
+  const SA = one(A, false), SH = one(H, true);
+  const base = (f, a) => L60 * (f / L60) * (a / L60) * m5 / 60;
+  const ven = { a: base(SA.v.f, SH.v.a), h: base(SH.v.f, SA.v.a) }, opp = { a: base(SA.x.f, SH.x.a), h: base(SH.x.f, SA.x.a) };
+  const mod = { a: fc.L.parts.xa5, h: fc.L.parts.xh5 };
+  const gap = Math.max(Math.abs(opp.a - mod.a), Math.abs(opp.h - mod.h));
+  return { type, typeName, SA, SH, ven, opp, mod, gap, agree: gap <= 0.30 };
+}
+// §11 Edge Monitor (+ §10 probabilities): goal gaps against the market, and no-vig probability edges, on the model's
+// independent (raw) projection. A screen only counts (Standard / High) with a positive EV at the price, as the doc asks.
+function edgeMon(g, C) {
+  const { fc, P } = C, D = fc.D, A = g.a, H = g.h;
+  const nv = P && P.ml && !isNaN(P.ml[0]) && !isNaN(P.ml[1]) ? NFW.noVig(P.ml[0], P.ml[1]) : null, imp = P && P.tot && nv ? ndImplied(P.tot.L, nv[1]) : null;
+  const pl = P && P.pl && P.pl.p.every(v => !isNaN(v)) ? P.pl : null, tot = P && P.tot && P.tot.p.every(v => !isNaN(v)) ? P.tot : null;
+  const plP = pl ? (() => { const hFav = pl.sp < 0, c = D.cover(hFav ? 1 : 0, 2); return hFav ? [1 - c, c] : [c, 1 - c]; })() : null;   // [away side, home side] at the line
+  const ou = tot ? (() => { const o = D.over(tot.L), pu = D.push(tot.L); return { o, u: 1 - o - pu, pu }; })() : null;
+  const S = [], fin = (cls, ev) => cls === "–" || cls === "PASS" ? cls : ev > 0 ? cls : "PASS";
+  // goal-gap screens
+  if (imp) { const mm = D.eh - D.ea, km = imp.lh - imp.la, d = mm - km, h = d >= 0, sd = h ? 1 : 0;
+    const bet = pl ? { mk: "pl", side: sd, line: h ? pl.sp : -pl.sp, price: pl.p[sd], p: plP[sd] } : null, ev = bet ? emEv(bet.p, 0, bet.price) : NaN, raw = emCls(Math.abs(d), EM_T.margin);
+    S.push({ key: "margin", name: "Full-game margin vs market-implied margin", gap: Math.abs(d), unit: "goals", raw, cls: fin(raw, ev), ev, bet,
+      pick: bet ? `${h ? H : A} ${fmtLine(bet.line)}` : `${h ? H : A}`, txt: `model ${H} ${ndSg(mm)} vs market ${ndSg(km)} → ${ndSg(Math.abs(d))} toward ${h ? H : A}` }); }
+  if (tot) { const d = (D.ea + D.eh) - tot.L, over = d >= 0, p = over ? ou.o : ou.u, price = tot.p[over ? 0 : 1], ev = emEv(p, ou.pu, price), raw = emCls(Math.abs(d), EM_T.total);
+    S.push({ key: "total", name: "Full-game total vs market total", gap: Math.abs(d), unit: "goals", raw, cls: fin(raw, ev), ev, bet: { mk: "tot", side: over ? "Over" : "Under", line: tot.L, price, p },
+      pick: `${over ? "Over" : "Under"} ${tot.L}`, txt: `model ${nd1(D.ea + D.eh)} vs ${tot.L}` }); }
+  if (imp) [[A, D.ea, imp.la], [H, D.eh, imp.lh]].forEach(([t, m, k]) => { const d = m - k, raw = emCls(Math.abs(d), EM_T.team);
+    S.push({ key: "team", name: `${t} team total vs market-implied`, gap: Math.abs(d), unit: "goals", raw, cls: raw === "PASS" ? raw : raw + " (no price)", ev: NaN, bet: null,
+      pick: `${t} ${d >= 0 ? "over" : "under"} ${nd1(k)}`, txt: `model ${nd1(m)} vs market-implied ${nd1(k)} (no team-total price, so no EV)` }); });
+  // no-vig probability edges
+  const pe = (key, name, labels, raw, mkt, prices, evP, pu) => { const e = raw.map((r, i) => r - mkt[i]), i = e[0] >= e[1] ? 0 : 1, ev = emEv(evP[i], pu, prices[i]), c = emCls(e[i] * 100, EM_T.pp);
+    S.push({ key, name, gap: e[i] * 100, unit: "pp", raw: c, cls: fin(c, ev), ev, bet: { i }, pick: `${labels[i]} ${fmtOdds(prices[i])}`, txt: `model ${pc1(raw[i])} vs no-vig ${pc1(mkt[i])}` }); };
+  if (nv) pe("ml", "Moneyline no-vig edge", [`${A} ML`, `${H} ML`], [1 - D.mlH, D.mlH], nv, P.ml, [1 - D.mlH, D.mlH], 0);
+  if (pl) pe("pl", "Puck line no-vig edge", [`${A} ${fmtLine(-pl.sp)}`, `${H} ${fmtLine(pl.sp)}`], plP, NFW.noVig(pl.p[0], pl.p[1]), pl.p, plP, 0);
+  if (tot) { const nt = NFW.noVig(tot.p[0], tot.p[1]), q = 1 - ou.pu; pe("tot", "Total no-vig edge", [`Over ${tot.L}`, `Under ${tot.L}`], [ou.o / q, ou.u / q], nt, tot.p, [ou.o, ou.u], ou.pu); }
+  // §10 probability table: model (raw) vs no-vig market
+  const prob = [[`${A} regulation win`, D.pA, null], ["Regulation tie", D.pD, null], [`${H} regulation win`, D.pH, null],
+    [`${A} full-game ML`, 1 - D.mlH, nv ? nv[0] : null], [`${H} full-game ML`, D.mlH, nv ? nv[1] : null]];
+  if (pl) { const n = NFW.noVig(pl.p[0], pl.p[1]); prob.push([`${H} ${fmtLine(pl.sp)}`, plP[1], n[1]], [`${A} ${fmtLine(-pl.sp)}`, plP[0], n[0]]); }
+  if (tot) { const n = NFW.noVig(tot.p[0], tot.p[1]); prob.push([`Over ${tot.L}`, ou.o, n[0]], [`Under ${tot.L}`, ou.u, n[1]]); if (ou.pu > 0.001) prob.push([`Push ${tot.L}`, ou.pu, null]); }
+  return { S, prob, nv, imp, best: S.filter(s => !isNaN(s.ev)).sort((x, y) => y.ev - x.ev)[0] || null };
+}
+// Season record of the Edge Monitor's screens on finished games (games before each one only; the price saved before the game, else closing)
+var emSeasonCache = null;
+function emSeason() {
+  if (emSeasonCache) return emSeasonCache;
+  const R = {}, add = (k, c, win, u) => { const o = R[k] || (R[k] = {}), r = o[c] || (o[c] = { w: 0, l: 0, p: 0, u: 0 }); win == null ? r.p++ : win ? r.w++ : r.l++; r.u += u; };
+  GAMES.filter(x => done(x) && x.x).forEach(x => { let C, E; try { C = NFW.card(x); if (!C) return; E = edgeMon(x, C); } catch { return; }
+    const hs = +x.hs, as = +x.as, P = C.P;
+    E.S.forEach(s => { if (s.key === "team" || isNaN(s.ev)) return; const c = s.cls; let win, price;
+      if (s.key === "margin") { const m = (s.bet.side ? hs - as : as - hs) + s.bet.line; win = m > 0; price = s.bet.price; }
+      else if (s.key === "total") { const t = hs + as; win = t === s.bet.line ? null : (t > s.bet.line) === (s.bet.side === "Over"); price = s.bet.price; }
+      else if (s.key === "ml") { win = s.bet.i ? hs > as : as > hs; price = P.ml[s.bet.i]; }
+      else if (s.key === "pl") { const sp = P.pl.sp, m = s.bet.i ? hs - as + sp : as - hs - sp; win = m > 0; price = P.pl.p[s.bet.i]; }
+      else if (s.key === "tot") { const t = hs + as; win = t === P.tot.L ? null : (t > P.tot.L) === (s.bet.i === 0); price = P.tot.p[s.bet.i]; }
+      add(s.key, c, win, win == null ? 0 : win ? emPay(price) : -1); });
+  });
+  return (emSeasonCache = R);
+}
+// §14 qualification gates for one game
+function emGates(g, C, K, E, SP) {
+  const { fc, P } = C, day = NFW.etDay(g), nA = ndGames(g.a, day).length, nH = ndGames(g.h, day).length;
+  const fresh = !P ? false : done(g) ? P.kind === "pregame" || P.kind === "closing" : (Date.now() - Date.parse(P.ts)) / 3600e3 <= NFW_RULES.maxAgeH;
+  const st = ["ml", "pl", "tot"].map(mk => [mk, NFW.status(mk).st]), stOk = st.filter(([, s]) => s === "VALIDATED").length, stProv = st.filter(([, s]) => s === "PROVISIONAL").length;
+  const bk = (done(g) ? g.snap?.bk : g.bk) || g.bk || null;
+  const nSplit = Math.min(SP.SA.x.n, SP.SH.x.n);
+  const pos = E.S.filter(s => /Standard|High/.test(s.cls) && !/no price/.test(s.cls));
+  return [
+    ["Current-season data available", nA >= 10 && nH >= 10, `${g.a} ${nA} games, ${g.h} ${nH}`, "Flag incomplete"],
+    ["Starting goalie verified", fc.GA.status === "Confirmed" && fc.GH.status === "Confirmed", `${ndEsc(fc.GA.name)} ${fc.GA.status} · ${ndEsc(fc.GH.name)} ${fc.GH.status}`, K.unconf ? (K.flips ? "Scenario analysis: a backup start flips the pick" : "Scenario analysis: the pick holds with either backup") : "Scenario analysis"],
+    ["Key injuries verified", fc.LA.known && fc.LH.known, fc.LA.known && fc.LH.known ? "injury lists saved for both teams" : "no injury list saved for " + [!fc.LA.known && g.a, !fc.LH.known && g.h].filter(Boolean).join(" and "), "Reduce confidence"],
+    ["Odds current", fresh, !P ? "no price" : done(g) ? (P.kind === "pregame" ? "price saved before the game" : "graded at the closing price") : `${P.src}, ${Math.round((Date.now() - Date.parse(P.ts)) / 60e3)} min old`, "Refresh"],
+    ["Split sample sufficient", nSplit >= EM_K, `${SP.typeName} ${g.a} road ${SP.SA.x.n} g · ${g.h} home ${SP.SH.x.n} g`, `Shrink toward baseline (done, k = ${EM_K})`],
+    ["Independent models agree", SP.agree, `model 5v5 xG vs the checklist's split formula: off by up to ${SP.gap.toFixed(2)} goals (limit 0.30)`, "Investigate disagreement"],
+    ["Positive EV", pos.length > 0, pos.length ? pos.map(s => `${s.pick} ${evTxt(s.ev)}`).join(" · ") : E.best ? `best ${E.best.pick} ${evTxt(E.best.ev)}, no screen passes` : "no price", "Do not qualify"],
+    ["Probability calibrated", stOk === 3 ? true : stOk + stProv ? null : false, st.map(([mk, s]) => `${NFW.MK[mk]} ${s}`).join(" · "), "Flag unvalidated"],
+    ["Settlement rules known", true, "ML and totals include OT/SO (a shootout win counts as one goal); puck line is full game; no regulation-only market is priced", "Do not grade until resolved"],
+    ["Original odds saved", !!(bk && bk.Open) || (done(g) && P && P.kind === "pregame"), bk && bk.Open ? "opening line saved" : done(g) && P && P.kind === "pregame" ? "pregame price saved" : "only the closing line", "Prevent historical data loss"]];
+}
+// §2 A–N: what the update and this page cover today (honest status; "no data" means the update doesn't collect it)
+const EM_AUDIT = [
+  ["A", "Current-season data & baseline", "Season picked automatically; season-to-date team and player stats; league 5v5 xG rate; only games before each game (no future data); source and update time shown", "Playoffs not separated yet (regular season only)", "No prior-season ratings, so no declining prior (ratings shrink toward league average instead)"],
+  ["B", "Five-on-five", "xGF/60, xGA/60, xGD, xGF%, actual 5v5 goals, shrunk finishing talent, expected 5v5 minutes; special teams, OT and empty net kept out of the baseline", "Venue handled by one league home-ice factor", "No score adjustment"],
+  ["C", "Shot quality & style", "Shooting % regressed (finishing shrunk toward league)", "High-danger counts (within 20 ft, all strengths); Fenwick shares", "High-danger xG, shots on goal, scoring chances, Corsi, rush and rebound chances"],
+  ["D", "Predictive ratings", "Overall opponent-adjusted rating; model disagreement check vs the split formula (gates)", "Home/away and division/conference shown as records and shrunk splits, not as separate ratings", "Outside model consensus (no outside ratings collected)"],
+  ["E", "Strength of schedule", "SOS inside the ratings; overall, last 5 / last 10 and home / road SOS shown", "Performance vs similar-rated and common opponents", "Division and conference SOS"],
+  ["F", "Opponent splits", "Venue and division / conference / non-conference splits, shrunk with k = 10 games; head-to-head as context only", "Splits use raw (not opponent-adjusted) rates", "–"],
+  ["G", "Starting goalies", "DailyFaceoff starter and status; season GSAx; backup quality; backup-start scenarios", "GSAx per game played (no ice time); recent form shrunk; blend uses current 75% / recent 25%", "True save %, high-danger save %, long-term (multi-season) GSAx, goalie-specific rest"],
+  ["H", "Special teams", "PP xGF/60, PK xGA/60, PP%, PK%, penalties drawn/taken, projected PP minutes, shorthanded scoring; kept out of the 5v5 baseline", "–", "PP / PK unit availability"],
+  ["I", "Injuries & lines", "Regulars newly out, weighted by ice time; long absences already in the ratings aren't counted again", "Day-to-day counted at half", "Line combinations, PP/PK units, Limited / Questionable scenarios"],
+  ["J", "Recent performance", "Last 5 / 10 with opponent-adjusted 5v5 xGD; recency weighting in the ratings (45-day half-life); PDO shown for luck", "Recent goalie form (last 5 starts)", "Last 20 opponent-adjusted, recent PP/PK"],
+  ["K", "Rest & travel", "Rest days, back-to-backs, overnight travel and time zones, road trips of 5+ in the model", "3 in 4 and 4 in 6 flagged, not modeled", "Home return after a long trip, altitude"],
+  ["L", "Game state", "Empty-net goals by margin, regulation tie rate corrected to this season, OT/SO, settlement rules", "Correlation only through the tie correction; 1st-period share only", "Period-by-period rates, score effects, separate extra-attacker model"],
+  ["M", "Market calibration", "Opening and latest ML, puck line and total by book; vig removed; raw vs blended projection; fair odds and EV; 6-hour freshness; walk-forward (no leakage)", "Calibration via the release status", "60-minute regulation market odds"],
+  ["N", "Historical tracking", "Picks, lines and results saved automatically (picks-history, lines-history); your own picks saved; model version shown", "Regulation markets can't be graded (not priced)", "–"]];
+function emSection(g, C, K) {
+  const { fc, P } = C, A = g.a, H = g.h, L = emLadder(g, C), SP = emSplits(g, C), E = edgeMon(g, C), G = emGates(g, C, K, E, SP), Sn = emSeason();
+  const n2 = v => v == null || isNaN(v) ? "–" : v.toFixed(2), s2 = v => v == null || isNaN(v) ? "–" : ndSg(v);
+  const dimRow = (lbl, why) => `<tr><td>${lbl}</td><td colspan="2" class="dim">${why}</td></tr>`;
+  const r = (lbl, f, b) => `<tr><td>${b ? `<b>${lbl}</b>` : lbl}</td><td>${b ? `<b>${f(L.a)}</b>` : f(L.a)}</td><td>${b ? `<b>${f(L.h)}</b>` : f(L.h)}</td></tr>`;
+  const ladder = `<details class="ndsec" open><summary><b>Lean projected score (§8): ${A} ${n2(L.a.fin2)} – ${n2(L.h.fin2)} ${H}</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Calculation row</th><th>${A} goals</th><th>${H} goals</th></tr>
+    ${r("5-on-5 baseline", x => "+" + n2(x.x5))}
+    ${dimRow("Predictive rating, SOS and opponent-split residuals", "inside the 5-on-5 baseline (opponent-adjusted ratings), not added again; the split cross-check is in §7 below")}
+    ${r("Power play / penalty kill", x => s2(x.xp))}${r("Other strength states (shorthanded)", x => s2(x.xs))}
+    ${r("Shooting talent (finishing, shrunk)", x => s2(x.fin))}${r("Goaltender faced", x => s2(x.gk))}${r("Injuries and lines", x => s2(x.lin))}${r("Rest, travel and fatigue", x => s2(x.sch))}
+    ${dimRow("Recent form residual", "inside the ratings through recency weighting (45-day half-life), not added again")}
+    ${r("60-minute projection (before empty net)", x => n2(x.reg), 1)}${r("Empty net, OT and shootout", x => s2(x.en))}
+    ${r("Full-game raw projection", x => n2(x.full), 1)}${r("Goals calibration (walk-forward)", x => s2(x.cal))}${r("Calibrated projection", x => n2(x.fin2), 1)}
+    ${L.imp ? r("Market-implied team total", x => n2(x.mkt)) + r(`Market blend (${L.w == null ? "market only: no weight fit yet" : `model ${Math.round(L.w * 100)}%, the totals market's weight fit on earlier weeks`})`, x => n2(x.bl), 1) : dimRow("Market blend", "no moneyline and total price to imply team totals")}
+    </table></div><p class="dim">Calibrated regulation margin ${H} ${ndSg(L.h.reg * L.k - L.a.reg * L.k)}, total ${n2((L.h.reg + L.a.reg) * L.k)} · full game margin ${H} ${ndSg(L.h.fin2 - L.a.fin2)}, total ${n2(L.h.fin2 + L.a.fin2)}${L.imp ? ` · market-implied margin ${H} ${ndSg(L.h.mkt - L.a.mkt)}, total ${n2(L.h.mkt + L.a.mkt)}` : ""}.
+    The model multiplies (5v5 + PP + SH) × finishing × goalie × lineup × schedule × calibration; each row is the goals its multiplier adds at that step, so the rows add up exactly. Raw, calibrated and blended are kept separate as the checklist asks.</p></details>`;
+  const spRow = (lbl, S, f) => `<tr><td>${lbl}</td><td>${f(S.SA)}</td><td>${f(S.SH)}</td></tr>`;
+  const sh = x => `${n2(x.f)} / ${n2(x.a)} <span class="dim">(${x.n} g${x.n ? `, raw ${n2(x.rf)} / ${n2(x.ra)}` : ""})</span>`;
+  const splits = `<details class="ndsec"><summary><b>Opponent-specific splits, shrunk (§7): ${SP.typeName} game · models ${SP.agree ? "agree" : `<span class="neg">disagree by ${SP.gap.toFixed(2)} goals</span>`}</b></summary><div class="avgwrap"><table class="fstats ndtab lctab">
+    <tr><th>5-on-5 xGF/60 / xGA/60</th><th>${A} (road)</th><th>${H} (home)</th></tr>
+    ${spRow("Overall", SP, S => `${n2(S.o.f)} / ${n2(S.o.a)}`)}${spRow("Venue, shrunk to overall", SP, S => sh(S.v))}${spRow(`Venue + ${SP.typeName}, shrunk to venue`, SP, S => sh(S.x))}
+    ${spRow(`All ${SP.typeName} games, shrunk`, SP, S => sh(S.ty))}
+    <tr><td>Checklist formula (§3), venue splits</td><td>${n2(SP.ven.a)}</td><td>${n2(SP.ven.h)}</td></tr>
+    <tr><td><b>Checklist formula (§3), venue + opponent-type splits</b></td><td><b>${n2(SP.opp.a)}</b></td><td><b>${n2(SP.opp.h)}</b></td></tr>
+    <tr><td>Model 5-on-5 xG (opponent-adjusted ratings)</td><td>${n2(SP.mod.a)}</td><td>${n2(SP.mod.h)}</td></tr></table></div>
+    <p class="dim">Shrunk rate = n ÷ (n + ${EM_K}) × split + ${EM_K} ÷ (n + ${EM_K}) × the wider rate. Formula: away road xGF/60 × home home xGA/60 ÷ league ${n2(60 * fc.F.L5)} × ${Math.round(fc.F.m5g)} 5v5 minutes ÷ 60. Shown as an independent cross-check, not added to the projection (that would double count venue and opponent). A gap over 0.30 goals fails the "independent models agree" gate.</p></details>`;
+  const clsChip = c => `<span class="dec dec-${/^High/.test(c) ? "TOP" : /^Standard/.test(c) ? "NEWS" : "PASS"}">${c}</span>`;
+  const evS = v => isNaN(v) ? "–" : `<span class="${v >= 0 ? "pos" : "neg"}">${evTxt(v)}</span>`;
+  const monitor = `<details class="ndsec" open><summary><b>Edge Monitor (§11)</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Screen</th><th>Side</th><th>Gap</th><th>EV at price</th><th>Class</th></tr>
+    ${E.S.map(s => `<tr><td>${s.name}<br><span class="dim">${s.txt}</span></td><td><b>${s.pick}</b></td><td>${s.unit === "pp" ? `${s.gap >= 0 ? "+" : "−"}${Math.abs(s.gap).toFixed(1)} pp` : `${s.gap.toFixed(2)}`}</td><td>${evS(s.ev)}</td><td>${clsChip(s.cls)}${s.raw !== s.cls && !/no price/.test(s.cls) ? ` <span class="dim">(gap ${s.raw}, EV not positive)</span>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No price saved for this game.</td></tr>`}</table></div>
+    <p class="dim">Thresholds (Standard / High): margin and total 0.40 / 0.70 goals, team total 0.30 / 0.50, no-vig edges 4 / 7 pp. Model = the independent (raw) projection. Regulation, 1st-period and team-total prices aren't collected, so those screens are left out or shown without EV. A screen only counts with a positive EV at the available price.</p>
+    <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Probability (§9–10)</th><th>Model</th><th>No-vig market</th></tr>${E.prob.map(([k, m, n]) => `<tr><td>${k}</td><td>${pc1(m)}</td><td>${n == null ? "–" : pc1(n)}</td></tr>`).join("")}</table></div>
+    <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
+  const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
+  const gates = `<details class="ndsec" open><summary><b>Qualification gates (§14): ${G.filter(x => x[1] === true).length} of ${G.length} pass</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Condition</th><th></th><th>This game</th><th>If it fails</th></tr>
+    ${G.map(([c, ok, why, act]) => `<tr><td>${c}</td><td>${gk(ok)}</td><td class="dim">${why}</td><td>${ok === true ? "" : act}</td></tr>`).join("")}</table></div></details>`;
+  const recRows = (o, keys) => !o ? "no finished games yet" : keys.filter(k => o[k]).map(k => `${k} ${lcRec(o[k])}`).join(" · ") || "no finished games yet";
+  const ks = ["High", "Standard", "PASS"];
+  const season = `<details class="ndsec"><summary><b>Season record of the Edge Monitor (finished games)</b></summary><ul class="ndchk">
+    <li><b>Margin gap, on the puck line:</b> ${recRows(Sn.margin, ks)}</li><li><b>Total gap:</b> ${recRows(Sn.total, ks)}</li>
+    <li><b>Moneyline no-vig edge:</b> ${recRows(Sn.ml, ks)}</li><li><b>Puck line no-vig edge:</b> ${recRows(Sn.pl, ks)}</li><li><b>Total no-vig edge:</b> ${recRows(Sn.tot, ks)}</li></ul>
+    <p class="dim">1 unit a bet on the screen's side, at the price saved before the game (else closing). Each game uses only the games before it, but the thresholds are the checklist's, not fit or tested here: a check, not a rule. PASS rows are the side the gap points to when it's under the threshold or the EV isn't positive.</p></details>`;
+  const audit = `<details class="ndsec"><summary><b>Master checklist audit (§2 A–N): what's covered</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th></th><th>Area</th><th>${ndChip("model")} / ${ndChip("shown")}</th><th>${ndChip("partial")}</th><th>${ndChip("nodata")}</th></tr>
+    ${EM_AUDIT.map(([l, t, c, p, n]) => `<tr><td><b>${l}</b></td><td>${t}</td><td class="dim">${c}</td><td class="dim">${p}</td><td class="dim">${n}</td></tr>`).join("")}</table></div>
+    <p class="dim">Verification date ${new Date(UPDATED).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · model ${NFW_VERSION}. Missing data is listed, never counted as zero.</p></details>`;
+  return ladder + monitor + gates + splits + season + audit;
+}
 function leanSection(g, C) {
   const K = leanCard(g, C), { A, H, T, D, fc } = K, gid = String(g.id);
   let saved = {}; try { saved = JSON.parse(localStorage.getItem(KEY + "lc" + gid) || "{}"); } catch {}
@@ -7446,10 +7617,13 @@ function leanSection(g, C) {
     <p class="sub">Your NHL Lean Checklist filled in for this game, for the projected winner <b>${T}</b>. Display only: it doesn't change the Final tab's bet. A lean is a model preference, not a guaranteed winning bet; confirm goalies, odds and settlement rules.</p>
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th colspan="2">Final pick worksheet (§13)</th></tr>${ws.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table></div>
     ${K.gkDep ? `<p class="dmwarn">⚠ <b>GOALIE DEPENDENT</b>: a backup start would flip this pick, so it isn't marked Good edge.</p>` : ""}
-    <details class="ndsec" open><summary><b>Edge screens (§9–11)</b></summary><ul class="ndchk">
+    <p class="sub" style="margin-top:12px"><b>2026–27 master checklist</b> (Dec 3): score ladder, Edge Monitor, qualification gates, shrunk splits and the A–N audit. Display only.</p>
+    ${(() => { try { return emSection(g, C, K); } catch (e) { return `<p class="dim">Master checklist unavailable: ${ndEsc(e.message)}</p>`; } })()}
+    <p class="sub" style="margin-top:12px"><b>Earlier Lean checklist (Nov 23)</b></p>
+    <details class="ndsec"><summary><b>Edge screens (Nov 23 thresholds)</b></summary><ul class="ndchk">
       <li><b>Moneyline:</b> ${mlRow}</li><li><b>Goal gap / puck line:</b> ${plRow}</li><li><b>Total:</b> ${totRow}</li></ul>
       <p class="dim">Thresholds: ML edge &lt;2 pp PASS, 2–3.9 Slight, 4–5.9 Good, 6–7.9 Strong, 8+ Very strong · goal gap &lt;0.30 PASS, 0.30 Slight, 0.60 Good, 0.90 Strong, 1.20+ Very strong · total &lt;0.25 PASS, 0.25 Slight, 0.50 Good, 0.75 Strong, 1.00+ Very strong. The goal gap is team advantage, not puck-line value: compare the chance it covers with the price.</p></details>
-    <details class="ndsec" open><summary><b>100‑point matchup scorecard (§12): ${K.grade}, ${K.score}/100</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Category</th><th>Points</th><th>Max</th><th>Basis (${T} vs ${K.O})</th></tr>
+    <details class="ndsec"><summary><b>100‑point matchup scorecard (§12): ${K.grade}, ${K.score}/100</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Category</th><th>Points</th><th>Max</th><th>Basis (${T} vs ${K.O})</th></tr>
       ${K.sc.map(r => `<tr><td>${r.cat}</td><td><b>${r.pts.toFixed(1)}</b></td><td>${r.max}</td><td class="dim">${r.note}</td></tr>`).join("")}<tr><td><b>TOTAL</b></td><td><b>${K.score}</b></td><td>100</td><td>Grade A+ 90–100 · A 80–89 · B 70–79 · C 60–69 · D below 60</td></tr></table></div>
       <p class="dim">Each category gives half its points for an even matchup, more as ${T}'s edge grows. These point scales are a first guess, untested; see the season record below before trusting a grade.</p></details>
     <details class="ndsec"><summary><b>Season record of these leans (finished games, closing prices)</b></summary><ul class="ndchk">
@@ -7498,13 +7672,13 @@ function nhlDeepRender() {
   const tbl = (head, rows) => `<div class="avgwrap"><table class="fstats ndtab"><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`;
   const both = f => [A, H].map(t => [`<b>${t}</b>`, ...f(t, GL[t])]);
   // ── 1. Team strength ──
-  const s1 = tbl(["Team", "W-L-OTL", "Home", "Road", "Division", "Conference", "Non-conf", "GF", "GA", "Diff", "Rating", "SOS", "Last 5", "Last 10"], both((t, L) => {
+  const s1 = tbl(["Team", "W-L-OTL", "Home", "Road", "Division", "Conference", "Non-conf", "GF", "GA", "Diff", "Rating", "SOS", "SOS L5 / L10", "SOS home / road", "Last 5", "Last 10"], both((t, L) => {
     const split = f => ndRec(L.filter(f)), opp = L.map(r => rating(r.opp)), sos = opp.length ? opp.reduce((s, v) => s + v, 0) / opp.length : NaN;
     const lastN = n => { const l = L.slice(-n); if (!l.length) return "–"; const adj = l.reduce((s, r) => s + (r.x5f - r.x5a) + rating(r.opp) * r.t5 / 60, 0) / l.length;
       return `${ndRec(l)}, ${ndSg(ndSum(l, "gf") - ndSum(l, "ga"), 0)} goals<br><span class="dim">opp-adj 5v5 xGD ${ndSg(adj)}/g</span>`; };
-    const gf = ndSum(L, "gf"), ga = ndSum(L, "ga");
+    const gf = ndSum(L, "gf"), ga = ndSum(L, "ga"), sosOf = l => l.length ? ndSg(l.reduce((s, r) => s + rating(r.opp), 0) / l.length) : "–";
     return [ndRec(L), split(r => r.home), split(r => !r.home), split(r => nhlDivOf(r.opp) === nhlDivOf(t)), split(r => nhlConfOf(r.opp) === nhlConfOf(t)), split(r => nhlConfOf(r.opp) !== nhlConfOf(t)),
-      gf, ga, ndSg(gf - ga, 0), `<b>${ndSg(rating(t))}</b>`, ndSg(sos), lastN(5), lastN(10)];
+      gf, ga, ndSg(gf - ga, 0), `<b>${ndSg(rating(t))}</b>`, ndSg(sos), `${sosOf(L.slice(-5))} / ${sosOf(L.slice(-10))}`, `${sosOf(L.filter(r => r.home))} / ${sosOf(L.filter(r => !r.home))}`, lastN(5), lastN(10)];
   }));
   const simTo = (t, o) => { const L = GL[t].filter(r => Math.abs(rating(r.opp) - rating(o)) <= 0.25); return L.length ? `${ndRec(L)} (${L.length} g, ${ndSg(ndSum(L, "gf") - ndSum(L, "ga"), 0)} goals)` : "none yet"; };
   const S1 = sec("1. Team strength & predictive ratings", [
@@ -7512,7 +7686,8 @@ function nhlDeepRender() {
     ["Last 5 / last 10 with opponent adjustment", "shown", "5-on-5 xG differential per game plus the opponent's rating"],
     ["Predictive power rating; opponent predictive rating", "model", "rating = opponent-adjusted 5-on-5 xG differential per 60 (attack × defense ratings, recent games weighted)"],
     ["Strength of schedule, without double counting", "model", "ratings are solved against opponents, so SOS is already inside them; the SOS column is context only and is not added again"],
-    ["Results against similar-strength opponents", "shown", "opponents rated within ±0.25 of tonight's"]],
+    ["Results against similar-strength opponents", "shown", "opponents rated within ±0.25 of tonight's"],
+    ["Prior-season ratings as a declining prior (2026–27 checklist §6)", "nodata", `last season isn't collected; ratings shrink toward league average instead (${F.n} games this season, about ${Math.round(2 * F.n / 32)} per team)`]],
     s1 + `<p class="dim">Similar-strength opponents: <b>${A}</b> vs teams like ${H}: ${simTo(A, H)} · <b>${H}</b> vs teams like ${A}: ${simTo(H, A)}</p>`);
   // ── 2. 5-on-5 ──
   const r5 = (L, lbl) => { const R = ndRates(L); return [lbl, nd1(R.xgf60), nd1(R.xga60), ndPct(R.x5f, R.x5f + R.x5a), ndSg(R.xgd, 1), nd1(R.hdf60, 1), nd1(R.hda60, 1), nd1(R.ff60, 1), nd1(R.fa60, 1), ndPct(R.ffp * 100, 100),
@@ -7532,7 +7707,8 @@ function nhlDeepRender() {
     const l5 = starts.reduce((a, k) => a + k.xa - k.ga, 0), l5x = starts.reduce((a, k) => a + k.xa, 0), shr = l5x ? l5 * l5x / (l5x + 15) : 0;
     return [`<b>${t}</b>`, `${ndEsc(x.name)} <span class="fwgst fwgst-${x.status}">${x.status}</span>`, ndEsc(x.src || "–"), s ? s.gp : 0, s ? (s.ga / s.gp).toFixed(2) : "–",
       s ? ndSg(s.xga - s.ga, 1) : "–", s ? ndSg((s.xga - s.ga) / s.gp, 2) : "–", s ? `×${x.f.toFixed(2)}` : "–",
-      starts.length ? `${ndSg(l5, 1)} raw · ${ndSg(shr, 1)} shrunk` : "–", `${ndEsc(x.backupName)} ×${x.bf.toFixed(2)}`];
+      starts.length ? `${ndSg(l5, 1)} raw · ${ndSg(shr, 1)} shrunk` : "–",
+      s ? ndSg(0.75 * (s.xga - s.ga) / s.gp + 0.25 * (starts.length ? shr / starts.length : (s.xga - s.ga) / s.gp), 2) : "–", `${ndEsc(x.backupName)} ×${x.bf.toFixed(2)}`];
   };
   const pgAt = (done(g) ? g.snap?.pg?.at || g.snap?.at : g.pg?.at) || null;
   const S3 = sec("3. Starting goalies", [
@@ -7542,8 +7718,9 @@ function nhlDeepRender() {
     ["High-danger save % and shot-quality context", "nodata", "GSAx already accounts for shot quality"],
     ["Last five starts with shrinkage to long-run baseline", "shown", "last 5 starts' GSAx, shrunk (15 xG prior); the model uses the full season, shrunk"],
     ["Rest days, back-to-back, injuries, backup quality", "model", "backup quality and team back-to-back are in; goalie-specific rest isn't separate"],
-    ["Separate confirmed/unconfirmed goalie scenarios", "model", "a PLAY must survive either team starting its backup"]],
-    tbl(["Team", "Starter", "Source", "GP", "GA/GP", "GSAx", "GSAx/GP", "Model factor", "Last 5 starts", "Backup"], [gk(fc.GA, A), gk(fc.GH, H)]) +
+    ["Separate confirmed/unconfirmed goalie scenarios", "model", "a PLAY must survive either team starting its backup"],
+    ["Goalie blend: current 45% · long term 40% · recent 15% (2026–27 checklist §4)", "partial", "long-term (past seasons) isn't collected, so the Blend column reweights to current 75% · recent 25% (last 5 starts, shrunk); shown only, the model uses the full season"]],
+    tbl(["Team", "Starter", "Source", "GP", "GA/GP", "GSAx", "GSAx/GP", "Model factor", "Last 5 starts", "Blend GSAx/GP", "Backup"], [gk(fc.GA, A), gk(fc.GH, H)]) +
     `<p class="dim">Backup scenarios (raw win chance): ${A} ${pc1(1 - D.mlH)} → ${(b => b ? pc1(1 - b.D.mlH) : "–")(NFW.forecast(g, { backupA: true }))} if ${ndEsc(fc.GA.backupName)} starts · ${H} ${pc1(D.mlH)} → ${(b => b ? pc1(b.D.mlH) : "–")(NFW.forecast(g, { backupH: true }))} if ${ndEsc(fc.GH.backupName)} starts. Model factor under 1 is better (fewer goals than expected).</p>`);
   // ── 4. Special teams ──
   const st = (t, L) => { const ppo = ndSum(L, "pnD"), pk = ndSum(L, "pnT"), tpF = ndSum(L, "tpF"), tpA = ndSum(L, "tpA"), T = F.team(t);

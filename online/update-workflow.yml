@@ -5,7 +5,7 @@ name: Update NHL Scoreboard
 # (one commit, replaced each run), like College Football. Your PC doesn't need to be on.
 on:
   schedule:
-    - cron: '17,47 * * * *'         # every 30 minutes (GitHub may start runs late or skip some when busy)
+    - cron: '41 */6 * * *'          # backup only: the nhl-picks worker starts a run every hour
   workflow_dispatch:
 
 concurrency:
