@@ -7439,6 +7439,7 @@ function emWatchOf(g, C) {
   const { fc, P } = C; if (!P || !P.tot || !P.tot.p.every(v => !isNaN(v))) return null;
   const L = P.tot.L, gap = fc.D.ea + fc.D.eh - L, out = [];
   if (fc.SA.b2b || fc.SH.b2b) out.push({ k: "b2b", name: "Back-to-back over", side: "Over", why: `${[fc.SA.b2b && g.a, fc.SH.b2b && g.h].filter(Boolean).join(" and ")} on a back-to-back` });
+  if (P.tot.p[0] >= -120) out.push({ k: "price", name: "Over at −120 or better", side: "Over", why: `over priced ${fmtOdds(P.tot.p[0])}` });
   if (Math.abs(gap) >= 0.7) out.push({ k: "gap", name: "Total gap 0.70+", side: gap >= 0 ? "Over" : "Under", why: `projected ${nd1(fc.D.ea + fc.D.eh)} vs ${L}` });
   return { L, P, out, underWarn: L >= 6.5 };
 }
@@ -7594,7 +7595,9 @@ function emSection(g, C, K) {
     ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">Neither watch idea applies to this game.</li>`) +
       (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
     <li><b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
-    <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li></ul>
+    <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
+    <li><b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
+    <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
   const gates = `<details class="ndsec" open><summary><b>Qualification gates (§14): ${G.filter(x => x[1] === true).length} of ${G.length} pass</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Condition</th><th></th><th>This game</th><th>If it fails</th></tr>
