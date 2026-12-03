@@ -5,6 +5,7 @@
 #         t5 5-on-5 minutes; tp PP minutes; x5 / xp / xs / xo expected goals at 5-on-5, on the power play, shorthanded
 #         and in other states (4-on-4, extra attacker); g5 / gp / gs / go goals in the same states; en empty-net goals;
 #         e1 / e2 empty-net goals scored with a 1- or 2-goal lead; fa unblocked shots; hd high-danger shots (within 20 ft);
+#         sg shots on goal (goals included, empty net left out); hx expected goals on high-danger shots;
 #         pn penalties taken; p1 1st-period goals; rg regulation goals; end REG / OT / SO;
 #         gk goalies [id, side, xG faced, goals allowed, starter 1/0] (empty-net shots left out)
 #     pg  (upcoming games, next 3 days) probable starters { a: [id, name, status], h: [...] }, status Confirmed /
@@ -14,7 +15,7 @@
 # Expected goals come from xg-table.json (last season's shots, see xg-build.ps1). Stats are cached in
 # nhl-stats-history.json, so each finished game is read once.
 . "$PSScriptRoot\nhl-pbp.ps1"
-$NHL_STATS_VER = 1
+$NHL_STATS_VER = 2   # Dec 3: v2 adds sg (shots on goal) and hx (high-danger xG); every game is read once more
 function Get-NhlJson($u) { for ($i = 1; $i -le 3; $i++) { try { return Invoke-RestMethod $u -TimeoutSec 30 } catch { if ($i -eq 3) { throw }; Start-Sleep -Milliseconds (700 * $i) } } }
 function Add-NhlStats($games, $teams) {
   $toNhl = @{ LA = 'LAK'; NJ = 'NJD'; SJ = 'SJS'; TB = 'TBL'; UTAH = 'UTA' }; $toEspn = @{}
@@ -40,7 +41,7 @@ function Add-NhlStats($games, $teams) {
       $pbp = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/play-by-play"; $box = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/boxscore"
       $z = { @(0.0, 0.0) }
       $f = [ordered]@{ v = $NHL_STATS_VER; n = $id; t5 = 0.0; tp = (& $z); x5 = (& $z); xp = (& $z); xs = (& $z); xo = (& $z); g5 = (& $z); gp = (& $z); gs = (& $z); go = (& $z)
-        en = (& $z); e1 = (& $z); e2 = (& $z); fa = (& $z); hd = (& $z); pn = (& $z); p1 = (& $z); rg = (& $z); end = "$($box.gameOutcome.lastPeriodType)"; gk = @(); sk = @() }
+        en = (& $z); sg = (& $z); hx = (& $z); e1 = (& $z); e2 = (& $z); fa = (& $z); hd = (& $z); pn = (& $z); p1 = (& $z); rg = (& $z); end = "$($box.gameOutcome.lastPeriodType)"; gk = @(); sk = @() }
       # Time in each strength state (regulation): each gap between plays counts toward the state of the earlier play
       $plays = @($pbp.plays | Where-Object { $_.periodDescriptor.number -le 3 -and $_.periodDescriptor.periodType -eq 'REG' })
       for ($i = 0; $i -lt $plays.Count - 1; $i++) { $p = $plays[$i]; $q = $plays[$i + 1]; if ($p.periodDescriptor.number -ne $q.periodDescriptor.number) { continue }
@@ -55,7 +56,7 @@ function Add-NhlStats($games, $teams) {
         if ($s.st -ne 'EN' -and $s.gid) { $k = "$($s.gid)|$(1 - $side)"; if (-not $gk[$k]) { $gk[$k] = @(0.0, 0) }; $gk[$k][0] += $xg; if ($s.goal) { $gk[$k][1]++ } }
         if ($s.ot) { continue }
         if ($s.st -eq 'EN') { if ($s.goal) { $f.en[$side]++ }; continue }
-        $f.fa[$side]++; if ($s.dist -lt 20) { $f.hd[$side]++ }
+        $f.fa[$side]++; if ($s.sog) { $f.sg[$side]++ }; if ($s.dist -lt 20) { $f.hd[$side]++; $f.hx[$side] += $xg }
         switch ($s.st) { 'EV' { $f.x5[$side] += $xg; if ($s.goal) { $f.g5[$side]++ } } 'PP' { $f.xp[$side] += $xg; if ($s.goal) { $f.gp[$side]++ } }
           'SH' { $f.xs[$side] += $xg; if ($s.goal) { $f.gs[$side]++ } } default { $f.xo[$side] += $xg; if ($s.goal) { $f.go[$side]++ } } }
       }
@@ -70,7 +71,7 @@ function Add-NhlStats($games, $teams) {
         foreach ($gl in $t.goalies) { $k = "$($gl.playerId)|$($sd[1])"; $v = $gk[$k]; if ($v -or $gl.starter) { $f.gk += , @($gl.playerId, $sd[1], [math]::Round($(if ($v) { $v[0] } else { 0 }), 3), $(if ($v) { $v[1] } else { 0 }), [int][bool]$gl.starter, "$($gl.name.default)") } }
         foreach ($pl in @($t.forwards) + @($t.defense)) { if (-not $pl.toi) { continue }; $m = "$($pl.toi)" -split ':'; $f.sk += , @($pl.playerId, $sd[1], [math]::Round([int]$m[0] + [int]$m[1] / 60, 1), $(if ($pl.position -eq 'D') { 'D' } else { 'F' }), "$($pl.name.default)") } }
       foreach ($k in 't5') { $f[$k] = [math]::Round($f[$k], 2) }
-      foreach ($k in 'tp', 'x5', 'xp', 'xs', 'xo') { $f[$k] = @([math]::Round($f[$k][0], 3), [math]::Round($f[$k][1], 3)) }
+      foreach ($k in 'tp', 'x5', 'xp', 'xs', 'xo', 'hx') { $f[$k] = @([math]::Round($f[$k][0], 3), [math]::Round($f[$k][1], 3)) }
       $cache["$($g.id)"] = $f
     } catch { "NHL stats skipped for $($g.a)@$($g.h): $($_.Exception.Message)" }
   }

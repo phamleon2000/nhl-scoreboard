@@ -31,7 +31,7 @@ function Get-NhlShots($pbp) {
     $secs = Get-NhlSecs $p
     $reb = [bool]($last -and $last.home -eq $isHome -and $secs - $last.secs -le 3 -and $secs -ge $last.secs)
     $s = [pscustomobject]@{ home = $isHome; secs = $secs; per = [int]$p.periodDescriptor.number; ot = $p.periodDescriptor.periodType -eq 'OT'
-      dist = $dist; ang = $ang; reb = $reb; st = (Get-NhlState "$($p.situationCode)" $isHome); goal = $k -eq 'goal'; gid = $d.goalieInNetId; xg = 0.0 }
+      dist = $dist; ang = $ang; reb = $reb; st = (Get-NhlState "$($p.situationCode)" $isHome); goal = $k -eq 'goal'; sog = $k -ne 'missed-shot'; gid = $d.goalieInNetId; xg = 0.0 }
     $out.Add($s); $last = $s
   }
   return $out

@@ -168,6 +168,44 @@ $perHist | ConvertTo-Json -Compress -Depth 4 | Set-Content $perPath -Encoding ut
 foreach ($g in $games) { $q = $perHist["$($g.id)"]; if ($g.s -eq 'post' -and $q) { $g.aq = @($q[0]); $g.hq = @($q[1]) } }
 foreach ($g in $games) { if ($g.s -eq 'post' -and $lineHist["$($g.id)"]) { $g | Add-Member -NotePropertyName vl -NotePropertyValue $lineHist["$($g.id)"] -Force } }
 
+# -- Totals history (totals-history.json, Dec 3): saved for later totals testing. For each game: the first and the latest
+#    pre-game total, over / under and moneyline prices and goalie report, every change in between (tl, last 40), the
+#    opening line, and once final the closing line, score, actual starters, shots on goal and high-danger xG --
+$totPath = "$PSScriptRoot\totals-history.json"
+$totHist = if (Test-Path $totPath) { Get-Content $totPath -Raw | ConvertFrom-Json -AsHashtable } else { @{} }; if (-not $totHist) { $totHist = @{} }
+$stamp = $now.ToString('yyyy-MM-ddTHH:mmZ'); $totN = 0
+foreach ($g in $games) {
+  $k = "$($g.id)"; $m = $mxLine[$k]
+  if (Test-Pre $g) {
+    if (-not $m -and -not $g.pg) { continue }
+    $tt = if ($m) { $m[1] } else { $null }; $op = if ($m) { $m[6] } else { $null }; $up = if ($m) { $m[7] } else { $null }
+    $ma = if ($m) { $m[2] } else { $null }; $mh = if ($m) { $m[3] } else { $null }
+    $gaN = if ($g.pg) { "$($g.pg.a[1])" } else { $null }; $gaS = if ($g.pg) { "$($g.pg.a[2])" } else { $null }
+    $ghN = if ($g.pg) { "$($g.pg.h[1])" } else { $null }; $ghS = if ($g.pg) { "$($g.pg.h[2])" } else { $null }
+    $row = @($stamp, $tt, $op, $up, $ma, $mh, $gaN, $gaS, $ghN, $ghS)
+    $e = $totHist[$k]
+    if (-not $e) { $e = [ordered]@{ a = $g.a; h = $g.h; d = $g.d; first = $row; tl = @() }; $totHist[$k] = $e }
+    $last = $e['last']; $changed = $true
+    if ($last) { $changed = @(1..9 | Where-Object { "$($last[$_])" -ne "$($row[$_])" }).Count -gt 0 }
+    if ($changed) {
+      $tl = [System.Collections.ArrayList]::new(); foreach ($r in @($e['tl'])) { if ($null -ne $r) { [void]$tl.Add($r) } }
+      [void]$tl.Add($row); while ($tl.Count -gt 40) { $tl.RemoveAt(0) }; $e['tl'] = $tl.ToArray() }
+    $e['last'] = $row
+    if ($g.bk -and $g.bk['Open']) { $o = $g.bk['Open']; $e['open'] = @($o[3], $o[6], $o[7], $o[4], $o[5]) }
+    $totN++
+  } elseif ($g.s -eq 'post' -and $totHist[$k] -and -not $totHist[$k]['final']) {
+    $e = $totHist[$k]; $vl = $g.vl
+    if ($vl) { $ou0 = if ($vl.ou) { $vl.ou[0] } else { $null }; $ou1 = if ($vl.ou) { $vl.ou[1] } else { $null }; $e['close'] = @($vl.tot, $ou0, $ou1, "$($vl.src)") }
+    $end = if ($g.x) { "$($g.x.end)" } else { "$($g.st)" }
+    $e['final'] = @([int]$g.as, [int]$g.hs, $end)
+    if ($g.x) {
+      $e['starters'] = @($g.x.gk | Where-Object { $_[4] } | ForEach-Object { "$($_[1]):$($_[0])" })
+      if ($g.x.sg) { $e['sog'] = @($g.x.sg[0], $g.x.sg[1]) }; if ($g.x.hx) { $e['hdxg'] = @($g.x.hx[0], $g.x.hx[1]) } }
+  }
+}
+$totHist | ConvertTo-Json -Compress -Depth 6 | Set-Content $totPath -Encoding utf8
+"Totals history: $totN upcoming games tracked, $($totHist.Count) games saved"
+
 # ── Data file and the offline pages ──
 $json = [ordered]@{ league = 'nhl'; updated = $now.ToString('o'); teams = $teams; others = [ordered]@{}; confs = [ordered]@{}
   books = @(); coaches = $null; mx = $mx; adv = $null; players = $extra.players; goalies = $extra.goalies; games = $games } | ConvertTo-Json -Compress -Depth 8
