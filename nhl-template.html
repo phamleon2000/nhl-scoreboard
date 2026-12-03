@@ -7431,6 +7431,26 @@ function emBias() {
   const st = R => { const n = R.length, wl = R.filter(r => r.L != null); return { n, act: R.reduce((s, r) => s + r.a, 0) / n, mod: R.reduce((s, r) => s + r.m, 0) / n, mkt: wl.length ? wl.reduce((s, r) => s + r.L, 0) / wl.length : NaN }; };
   return (emBiasCache = rows.length ? { all: st(rows), last: st(rows.slice(-50)) } : null);
 }
+// Dec 3 totals watch list (not bet rules): two ideas that held up in both halves of the games through Nov 24, tracked on new games
+// from Dec 3 before anyone trusts them. W1 = over when either team is on a back-to-back; W2 = the model's side when the projected
+// total is 0.70+ goals off the line. Warning: unders at a 6.5+ line went 95–110 (−26u) in that test.
+const EM_WATCH_FROM = "2026-12-03";
+function emWatchOf(g, C) {
+  const { fc, P } = C; if (!P || !P.tot || !P.tot.p.every(v => !isNaN(v))) return null;
+  const L = P.tot.L, gap = fc.D.ea + fc.D.eh - L, out = [];
+  if (fc.SA.b2b || fc.SH.b2b) out.push({ k: "b2b", name: "Back-to-back over", side: "Over", why: `${[fc.SA.b2b && g.a, fc.SH.b2b && g.h].filter(Boolean).join(" and ")} on a back-to-back` });
+  if (Math.abs(gap) >= 0.7) out.push({ k: "gap", name: "Total gap 0.70+", side: gap >= 0 ? "Over" : "Under", why: `projected ${nd1(fc.D.ea + fc.D.eh)} vs ${L}` });
+  return { L, P, out, underWarn: L >= 6.5 };
+}
+var emWatchCache = null;
+function emWatchSeason() {
+  if (emWatchCache) return emWatchCache;
+  const R = {}, add = (k, per, win, u) => { const o = R[k] || (R[k] = {}), r = o[per] || (o[per] = { w: 0, l: 0, p: 0, u: 0 }); win == null ? r.p++ : win ? r.w++ : r.l++; r.u += u; };
+  GAMES.filter(x => done(x) && x.x).forEach(x => { let C, W; try { C = NFW.card(x); if (!C) return; W = emWatchOf(x, C); } catch { return; } if (!W) return;
+    const t = +x.hs + +x.as, per = NFW.etDay(x) >= EM_WATCH_FROM ? "new" : "test";
+    W.out.forEach(w => { const win = t === W.L ? null : (t > W.L) === (w.side === "Over"), pr = W.P.tot.p[w.side === "Over" ? 0 : 1]; add(w.k, per, win, win == null ? 0 : win ? emPay(pr) : -1); }); });
+  return (emWatchCache = R);
+}
 // §7: venue and opponent-type splits, shrunk toward the team's overall rate: n ÷ (n + 10) × split + 10 ÷ (n + 10) × overall
 const EM_K = 10;
 function emSplits(g, C) {
@@ -7569,6 +7589,13 @@ function emSection(g, C, K) {
     <p class="dim">Thresholds (Standard / High): margin and total 0.40 / 0.70 goals, team total 0.30 / 0.50, no-vig edges 4 / 7 pp. Model = the independent (raw) projection. Regulation, 1st-period and team-total prices aren't collected, so those screens are left out or shown without EV. A screen only counts with a positive EV at the available price.</p>
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Probability (§9–10)</th><th>Model</th><th>No-vig market</th></tr>${E.prob.map(([k, m, n]) => `<tr><td>${k}</td><td>${pc1(m)}</td><td>${n == null ? "–" : pc1(n)}</td></tr>`).join("")}</table></div>
     <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
+  const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet";
+  const watch = `<details class="ndsec" open><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
+    ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">Neither watch idea applies to this game.</li>`) +
+      (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
+    <li><b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
+    <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li></ul>
+    <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
   const gates = `<details class="ndsec" open><summary><b>Qualification gates (§14): ${G.filter(x => x[1] === true).length} of ${G.length} pass</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Condition</th><th></th><th>This game</th><th>If it fails</th></tr>
     ${G.map(([c, ok, why, act]) => `<tr><td>${c}</td><td>${gk(ok)}</td><td class="dim">${why}</td><td>${ok === true ? "" : act}</td></tr>`).join("")}</table></div></details>`;
@@ -7581,7 +7608,7 @@ function emSection(g, C, K) {
   const audit = `<details class="ndsec"><summary><b>Master checklist audit (§2 A–N): what's covered</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th></th><th>Area</th><th>${ndChip("model")} / ${ndChip("shown")}</th><th>${ndChip("partial")}</th><th>${ndChip("nodata")}</th></tr>
     ${EM_AUDIT.map(([l, t, c, p, n]) => `<tr><td><b>${l}</b></td><td>${t}</td><td class="dim">${c}</td><td class="dim">${p}</td><td class="dim">${n}</td></tr>`).join("")}</table></div>
     <p class="dim">Verification date ${new Date(UPDATED).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" })} · model ${NFW_VERSION}. Missing data is listed, never counted as zero.</p></details>`;
-  return ladder + monitor + gates + splits + season + audit;
+  return ladder + monitor + watch + gates + splits + season + audit;
 }
 function leanSection(g, C) {
   const K = leanCard(g, C), { A, H, T, D, fc } = K, gid = String(g.id);
