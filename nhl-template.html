@@ -1344,7 +1344,7 @@ if (NHL) {
     <li><b>Finishing and goalies:</b> each team's goals vs expected goals (120 expected-goals prior) and the opposing starting goalie's goals allowed vs expected (60 expected-goals prior). Probable starters from DailyFaceoff (Confirmed / Likely / Projected); a backup-goalie scenario is run for every game.</li>
     <li><b>Schedule rules</b> (fixed, not yet fitted): 2nd night of a back-to-back −3% goals for / +3% against; plus −1.5% / +1.5% after 800+ miles or 2+ time zones overnight; game 5+ of a road trip −1% / +1%.</li>
     <li><b>Lineup rule</b> (fixed, not yet fitted, injury reports are saved from Oct 24 to test it): regulars (10+ minutes) on the injury report who played in the team's last 3 games. Missing forward minutes (share of 180) cost 25% of that share in goals for and 10% in goals against; defense the other way round (share of 120). Day-to-day counts half.</li>
-    <li><b>Score model:</b> Poisson regulation scores scaled to the league's real goals, with the tie rate corrected to this season's real rate, empty-net goals added (a 1-goal lead becomes 2, a 2-goal lead becomes 3, at this season's rates), and overtime / shootout won by the home team at 50% plus half its regulation edge, counted as one goal as the books do.</li>
+    <li><b>Score model:</b> Poisson regulation scores scaled to the league's real goals, with the tie rate corrected to this season's real rate, empty-net goals added by the lead before them (one or two goals at a 1-, 2- or 3-goal lead, at this season's rates), and overtime / shootout won by the home team at 50% plus half its regulation edge, counted as one goal as the books do.</li>
     <li><b>Markets:</b> moneyline (OT/SO included), puck line, total (push on whole numbers) are priced; regulation 3-way, team totals and the 1st period have no price here, so they're model only (PASS).</li>
     <li><b>Three probabilities:</b> Raw P (the model), Market P (the two prices with the bookmaker's cut removed), Final P = w × Raw P + (1 − w) × Market P. w is fit each week on earlier weeks only (lowest log loss, 100+ games needed; until then w = 0 and Final P is the market). No calibration step is applied (untested).</li>
     <li><b>Release status per market</b> (set before testing): UNTESTED under 100 out-of-sample games; PROVISIONAL with 100+ and lower log loss than the market; VALIDATED with 600+, a 95% interval below the market and calibration error ≤ 3%; SUSPENDED when the blend gives the model no weight, it does worse than the market, or the last 100 games drift worse.</li>
@@ -2123,6 +2123,7 @@ const NFW_RULES = {
   maxAgeH: 6,           // price no older than 6 hours (upcoming games)
 };
 const NFW_GRADES = [["A+", 0.08, "VALIDATED market, both goalies confirmed"], ["A", 0.06, ""], ["A−", 0.045, ""], ["B+", 0.03, ""]];
+var NFW_OLD_EN = false;
 const NFW = NHL ? (() => {
   const ARENA = { ANA: [33.808, -117.877], BOS: [42.366, -71.062], BUF: [42.875, -78.876], CGY: [51.037, -114.052], CAR: [35.803, -78.722],
     CHI: [41.881, -87.674], COL: [39.749, -105.008], CBJ: [39.969, -83.006], DAL: [32.791, -96.810], DET: [42.341, -83.055], EDM: [53.547, -113.498],
@@ -2190,7 +2191,14 @@ const NFW = NHL ? (() => {
     const kTie = 1 + (ties / n / expTie - 1) * n / (n + 100);
     const e1 = (e1n + 20 * 0.25) / (e1d + 20), e2 = (e2n + 20 * 0.30) / (e2d + 20);
     const s1 = (p1 + 50 * 0.31) / (rg + 50 / 1);   // 1st-period share of regulation goals
-    return fitCache[day] = { ok: true, n, L5, Lpp, Lsh, Lpen, ppmPer, c, Lr, m5g, h, hRaw, team, G, gkF, starts, kTie, tieObs: ties / n, tieExp: expTie, e1, e2, s1,
+    // Dec 3: empty-net goals by the lead before them (1, 2 or 3 goals): chance of one and of two empty-net goals, from this
+    // season (shrunk, 20 games). The old one-goal-at-1-or-2 rule gave about 0.21 empty-net goals a game against 0.35 real.
+    const enT = { 1: [0, 0, 0], 2: [0, 0, 0], 3: [0, 0, 0] };
+    T.forEach(g => { const x = g.x, pa = x.rg[0] - x.en[0], ph = x.rg[1] - x.en[1], m = Math.abs(ph - pa); if (m < 1 || m > 3) return;
+      const k = x.en[ph > pa ? 1 : 0]; enT[m][0]++; if (k === 1) enT[m][1]++; else if (k >= 2) enT[m][2]++; });
+    const EP = { 1: [0.35, 0.05], 2: [0.65, 0.03], 3: [0.30, 0] }, enP = {};
+    [1, 2, 3].forEach(m => { const [c, c1, c2] = enT[m]; enP[m] = [(c1 + 20 * EP[m][0]) / (c + 20), (c2 + 20 * EP[m][1]) / (c + 20)]; });
+    return fitCache[day] = { ok: true, n, L5, Lpp, Lsh, Lpen, ppmPer, c, Lr, m5g, h, hRaw, team, G, gkF, starts, kTie, tieObs: ties / n, tieExp: expTie, e1, e2, s1, enP,
       goalsPG: (gnon + en) / (2 * n), O, D };
   }
   // ── Inputs for one game ──
@@ -2246,19 +2254,21 @@ const NFW = NHL ? (() => {
     return { lh, la, parts: { xh5, xa5, xhp, xap, xhs, xas, ppH, ppA, H, A } };
   }
   function dist(lh, la, F) {
-    const N = 12, Z = () => Array.from({ length: N + 3 }, () => new Array(N + 3).fill(0));
+    const N = 12, Z = () => Array.from({ length: N + 4 }, () => new Array(N + 4).fill(0));
     const reg = Z(); let tie = 0;
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { reg[i][j] = pois(la, i) * pois(lh, j); if (i === j) tie += reg[i][j]; }
     const k = Math.min(1.6, Math.max(0.7, F.kTie)), sc = (1 - k * tie) / (1 - tie);
     for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) reg[i][j] *= i === j ? k : sc;
     const R = Z();
-    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const p = reg[i][j], d = j - i, e = Math.abs(d) === 1 ? F.e1 : Math.abs(d) === 2 ? F.e2 : 0;
+    for (let i = 0; i <= N; i++) for (let j = 0; j <= N; j++) { const p = reg[i][j], d = j - i, q = F.enP && !NFW_OLD_EN ? F.enP[Math.abs(d)] : null;
+      if (q) { R[i][j] += p * (1 - q[0] - q[1]); if (d > 0) { R[i][j + 1] += p * q[0]; R[i][j + 2] += p * q[1]; } else { R[i + 1][j] += p * q[0]; R[i + 2][j] += p * q[1]; } continue; }
+      const e = Math.abs(d) === 1 ? F.e1 : Math.abs(d) === 2 ? F.e2 : 0;
       R[i][j] += p * (1 - e); if (e) { if (d > 0) R[i][j + 1] += p * e; else R[i + 1][j] += p * e; } }
     let pH = 0, pA = 0, pD = 0;
-    for (let i = 0; i <= N + 1; i++) for (let j = 0; j <= N + 1; j++) { if (j > i) pH += R[i][j]; else if (i > j) pA += R[i][j]; else pD += R[i][j]; }
+    for (let i = 0; i <= N + 2; i++) for (let j = 0; j <= N + 2; j++) { if (j > i) pH += R[i][j]; else if (i > j) pA += R[i][j]; else pD += R[i][j]; }
     const ot = 0.5 + 0.5 * (pH / (pH + pA) - 0.5), Fm = Z();
-    for (let i = 0; i <= N + 1; i++) for (let j = 0; j <= N + 1; j++) { const p = R[i][j]; if (i !== j) Fm[i][j] += p; else { Fm[i][j + 1] += p * ot; Fm[i + 1][j] += p * (1 - ot); } }
-    const sum = f => { let s = 0; for (let i = 0; i <= N + 2; i++) for (let j = 0; j <= N + 2; j++) if (Fm[i][j]) s += f(i, j) * Fm[i][j]; return s; };
+    for (let i = 0; i <= N + 2; i++) for (let j = 0; j <= N + 2; j++) { const p = R[i][j]; if (i !== j) Fm[i][j] += p; else { Fm[i][j + 1] += p * ot; Fm[i + 1][j] += p * (1 - ot); } }
+    const sum = f => { let s = 0; for (let i = 0; i <= N + 3; i++) for (let j = 0; j <= N + 3; j++) if (Fm[i][j]) s += f(i, j) * Fm[i][j]; return s; };
     return { pH, pA, pD, ot, Fm, sum, mlH: sum((i, j) => j > i), eh: sum((i, j) => j), ea: sum((i, j) => i),
       cover: (side, n) => sum((i, j) => side ? j - i >= n : i - j >= n), over: L => sum((i, j) => i + j > L), push: L => sum((i, j) => i + j === L),
       ttH: L => sum((i, j) => j > L), ttA: L => sum((i, j) => i > L) };
@@ -2481,7 +2491,7 @@ function fwReport(g, C, B) {
     <tr><td>Regulation 3-way</td><td>${g.a} ${pc1(D.pA)} · tie ${pc1(D.pD)} · ${g.h} ${pc1(D.pH)} · if tied, ${g.h} wins OT/SO ${pc1(D.ot)} <span class="dim">(no price: model only)</span></td></tr>
     <tr><td>1st period</td><td>${g.a} ${pc1(P1.A)} · tie ${pc1(P1.D)} · ${g.h} ${pc1(P1.H)} · over 1.5 goals ${pc1(P1.o15)} <span class="dim">(no price: model only)</span></td></tr>
     <tr><td>Team totals</td><td>${g.a} over 2.5 ${pc1(D.ttA(2.5))} · ${g.h} over 2.5 ${pc1(D.ttH(2.5))} <span class="dim">(no price: model only)</span></td></tr>
-    <tr><td>Model checks</td><td>regulation ties this season ${pc1(F.tieObs)} vs plain Poisson ${pc1(F.tieExp)} (corrected ×${F.kTie.toFixed(2)}) · empty net: 1-goal leads become 2 ${pc1(F.e1)}, 2 become 3 ${pc1(F.e2)}</td></tr>
+    <tr><td>Model checks</td><td>regulation ties this season ${pc1(F.tieObs)} vs plain Poisson ${pc1(F.tieExp)} (corrected ×${F.kTie.toFixed(2)}) · ${`empty net (goals added by the lead before them): 1-goal lead ${pc1(F.enP[1][0])} one / ${pc1(F.enP[1][1])} two, 2-goal ${pc1(F.enP[2][0])} / ${pc1(F.enP[2][1])}, 3-goal ${pc1(F.enP[3][0])}`}</td></tr>
   </table>`;
 }
 // Final Card rows: the candidates for the games on screen (each market's selected outcome, plus any PLAY)
@@ -2551,7 +2561,7 @@ function nhlValidation() {
   const clv = ["ml", "pl", "tot"].map(mk => { const R = E[mk].filter(r => r.kind === "pregame" && r.cl != null); return `${NFW.MK[mk]}: ${R.length ? `${avg(R.map(r => (r.raw >= r.mkt ? 1 : -1) * (r.cl - r.mkt)) * 100).toFixed(2)} percentage points on ${R.length} games` : "no pregame prices saved yet"}`; });
   const F = NFW.fit("9999-12-31");
   $("fwChecks").innerHTML = F.ok ? `<li><b>Score model:</b> plain Poisson gives ${pc1(F.tieExp)} regulation ties; this season ${pc1(F.tieObs)} (${F.n} games), so ties are scaled ×${F.kTie.toFixed(2)} (shrunk toward 1).</li>
-    <li><b>Empty net:</b> a 1-goal lead becomes 2 in ${pc1(F.e1)} of games, a 2-goal lead becomes 3 in ${pc1(F.e2)} (this season, shrunk).</li>
+    <li><b>Empty net:</b> by the lead before the empty net: a 1-goal lead gets one empty-net goal in ${pc1(F.enP[1][0])} of games and two in ${pc1(F.enP[1][1])}; a 2-goal lead ${pc1(F.enP[2][0])} / ${pc1(F.enP[2][1])}; a 3-goal lead ${pc1(F.enP[3][0])} (this season, shrunk; Dec 3, was one goal at 1- or 2-goal leads only).</li>
     <li><b>Home ice:</b> home teams create ${((F.hRaw ** 2 - 1) * 100).toFixed(1)}% more 5-on-5 expected goals than visitors this season; the model uses ×${F.h.toFixed(3)} for each side.</li>
     <li><b>Scale:</b> real regulation goals are ${(F.c * 100).toFixed(1)}% of expected goals; 1st periods hold ${pc1(F.s1)} of regulation goals.</li>
     <li><b>Closing line value</b> (did the price move toward the side our raw model liked, from the saved pregame price to the close): ${clv.join(" · ")}.</li>
@@ -7413,6 +7423,14 @@ function emLadder(g, C) {
   if (imp) { a.mkt = imp.la; h.mkt = imp.lh; const ww = w == null ? 0 : w; a.bl = ww * D.ea + (1 - ww) * imp.la; h.bl = ww * D.eh + (1 - ww) * imp.lh; }
   return { a, h, k, w, imp, nv };
 }
+// Season check of the projected total: model and market vs real totals (all finished games, and the last 50)
+var emBiasCache = null;
+function emBias() {
+  if (emBiasCache) return emBiasCache;
+  const rows = []; NFW.FIN.forEach(x => { const f = NFW.forecast(x), P = NFW.prices(x); if (!f) return; rows.push({ m: f.D.ea + f.D.eh, a: +x.hs + +x.as, L: P && P.tot ? P.tot.L : null }); });
+  const st = R => { const n = R.length, wl = R.filter(r => r.L != null); return { n, act: R.reduce((s, r) => s + r.a, 0) / n, mod: R.reduce((s, r) => s + r.m, 0) / n, mkt: wl.length ? wl.reduce((s, r) => s + r.L, 0) / wl.length : NaN }; };
+  return (emBiasCache = rows.length ? { all: st(rows), last: st(rows.slice(-50)) } : null);
+}
 // §7: venue and opponent-type splits, shrunk toward the team's overall rate: n ÷ (n + 10) × split + 10 ÷ (n + 10) × overall
 const EM_K = 10;
 function emSplits(g, C) {
@@ -7532,7 +7550,8 @@ function emSection(g, C, K) {
     ${r("Full-game raw projection", x => n2(x.full), 1)}${r("Goals calibration (walk-forward)", x => s2(x.cal))}${r("Calibrated projection", x => n2(x.fin2), 1)}
     ${L.imp ? r("Market-implied team total", x => n2(x.mkt)) + r(`Market blend (${L.w == null ? "market only: no weight fit yet" : `model ${Math.round(L.w * 100)}%, the totals market's weight fit on earlier weeks`})`, x => n2(x.bl), 1) : dimRow("Market blend", "no moneyline and total price to imply team totals")}
     </table></div><p class="dim">Calibrated regulation margin ${H} ${ndSg(L.h.reg * L.k - L.a.reg * L.k)}, total ${n2((L.h.reg + L.a.reg) * L.k)} · full game margin ${H} ${ndSg(L.h.fin2 - L.a.fin2)}, total ${n2(L.h.fin2 + L.a.fin2)}${L.imp ? ` · market-implied margin ${H} ${ndSg(L.h.mkt - L.a.mkt)}, total ${n2(L.h.mkt + L.a.mkt)}` : ""}.
-    The model multiplies (5v5 + PP + SH) × finishing × goalie × lineup × schedule × calibration; each row is the goals its multiplier adds at that step, so the rows add up exactly. Raw, calibrated and blended are kept separate as the checklist asks.</p></details>`;
+    The model multiplies (5v5 + PP + SH) × finishing × goalie × lineup × schedule × calibration; each row is the goals its multiplier adds at that step, so the rows add up exactly. Raw, calibrated and blended are kept separate as the checklist asks.</p>
+    ${(B => B ? `<p class="dim"><b>Season check of the total</b> (finished games, each projected from earlier games only): real ${B.all.act.toFixed(2)} goals a game, projection ${B.all.mod.toFixed(2)}, market line ${B.all.mkt.toFixed(2)} (${B.all.n} games) · last ${B.last.n}: real ${B.last.act.toFixed(2)}, projection ${B.last.mod.toFixed(2)}, market ${B.last.mkt.toFixed(2)}.</p>` : "")(emBias())}</details>`;
   const spRow = (lbl, S, f) => `<tr><td>${lbl}</td><td>${f(S.SA)}</td><td>${f(S.SH)}</td></tr>`;
   const sh = x => `${n2(x.f)} / ${n2(x.a)} <span class="dim">(${x.n} g${x.n ? `, raw ${n2(x.rf)} / ${n2(x.ra)}` : ""})</span>`;
   const splits = `<details class="ndsec"><summary><b>Opponent-specific splits, shrunk (§7): ${SP.typeName} game · models ${SP.agree ? "agree" : `<span class="neg">disagree by ${SP.gap.toFixed(2)} goals</span>`}</b></summary><div class="avgwrap"><table class="fstats ndtab lctab">
@@ -7607,7 +7626,7 @@ function leanSection(g, C) {
   const totRow = K.tot ? `projected ${nd1(K.proj)} vs ${K.tot.L} = ${K.tot.disc.toFixed(2)} goals → <b>${K.tot.cls}${K.tot.cls !== "PASS" ? ` ${K.tot.side}` : ""}</b> · Over ${pc1(K.tot.ov)} / Under ${pc1(K.tot.un)}${K.tot.pu > 0.001 ? ` / push ${pc1(K.tot.pu)}` : ""} · ${K.tot.side} ${fmtOdds(K.tot.price)} EV <span class="${K.tot.ev >= 0 ? "pos" : "neg"}">${evTxt(K.tot.ev)}</span>` : "no total";
   const chip = s => `<span class="dec dec-${s === "Good edge" ? "TOP" : s === "Slight lean" ? "NEWS" : "PASS"}">${s}</span>`;
   const ws = [["Matchup / date", `${A} @ ${H} · ${done(g) ? `final ${g.as}–${g.hs}` : kickText(g)}`], ["Confirmed starting goalies", `${gkTxt(fc.GA)} · ${gkTxt(fc.GH)}`],
-    ["Regulation projected score", `${A} ${nd1(K.regA)} – ${nd1(K.regH)} ${H}`], ["Full-game projected score", `${A} ${nd1(D.ea)} – ${nd1(D.eh)} ${H}`],
+    ["Regulation projected score (60 min, before empty-net goals)", `${A} ${nd1(K.regA)} – ${nd1(K.regH)} ${H}`], ["Full-game projected score (incl. empty net, OT/SO)", `${A} ${nd1(D.ea)} – ${nd1(D.eh)} ${H} · total ${nd1(D.ea + D.eh)}`],
     ["Moneyline model probability / market probability", K.ml ? `${K.ml.side} ${pc1(K.ml.model)} / ${pc1(K.ml.mkt)}` : "–"], ["ML edge (percentage points)", K.ml ? `+${K.ml.edge.toFixed(1)} pp (${K.ml.cls})` : "–"],
     ["Puck-line cover probability / offered price", K.pl ? `${T} ${fmtLine(K.pl.line)}: ${pc1(K.pl.p)} / ${fmtOdds(K.pl.price)}` : "–"], ["Projected total / sportsbook total", K.tot ? `${nd1(K.proj)} / ${K.tot.L}` : nd1(K.proj)],
     ["Over / under model probabilities", K.tot ? `${pc1(K.tot.ov)} / ${pc1(K.tot.un)}` : "–"],
