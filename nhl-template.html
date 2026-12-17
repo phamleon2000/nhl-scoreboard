@@ -7458,6 +7458,9 @@ function emWatchOf(g, C) {
   if (L >= 6.5) out.push({ k: "hi", name: "Over at a 6.5+ line", side: "Over", why: `line ${L}` });
   const rt = t => { const T = GAMES.filter(x => done(x) && x.d < g.d && (x.h === t || x.a === t)).sort((a, b) => a.d.localeCompare(b.d)).slice(-5).map(x => +x.hs + +x.as); return T.length >= 3 ? T.reduce((a, b) => a + b, 0) / T.length : null; };
   const ra = rt(g.a), rh = rt(g.h), rec = ra != null && rh != null ? (ra + rh) / 2 : null;
+  // Dec 17: both starting goalies weak (their goals-against factors add to 2.01+, the weakest third of games) → over:
+  // 89–70, +9.7u through Dec 16 with the actual starters, profitable in all three periods; here it uses the projected starters
+  if (fc.GA.f + fc.GH.f >= 2.01) out.push({ k: "weakg", name: "Both goalies weak", side: "Over", why: `${fc.GA.name} (${fc.GA.status}) ×${fc.GA.f.toFixed(2)} and ${fc.GH.name} (${fc.GH.status}) ×${fc.GH.f.toFixed(2)}` });
   if (rec != null && rec - L >= 0.75) out.push({ k: "recent", name: "Recent totals 0.75+ over the line", side: "Over", why: `last 5 games averaged ${nd1(rec)} goals vs ${L}` });
   return { L, P, out, underWarn: L >= 6.5 };
 }
@@ -7616,6 +7619,7 @@ function emSection(g, C, K) {
     <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
     <li><b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
     <li><b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
+    <li><b>Both goalies weak → over</b> (added Dec 17; check the starters are confirmed): tested games ${wr("weakg", "test")} · new games since Dec 3 ${wr("weakg", "new")}</li>
     <li><b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
