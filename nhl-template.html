@@ -7441,6 +7441,12 @@ function emWatchOf(g, C) {
   if (fc.SA.b2b || fc.SH.b2b) out.push({ k: "b2b", name: "Back-to-back over", side: "Over", why: `${[fc.SA.b2b && g.a, fc.SH.b2b && g.h].filter(Boolean).join(" and ")} on a back-to-back` });
   if (P.tot.p[0] >= -120) out.push({ k: "price", name: "Over at −120 or better", side: "Over", why: `over priced ${fmtOdds(P.tot.p[0])}` });
   if (Math.abs(gap) >= 0.7) out.push({ k: "gap", name: "Total gap 0.70+", side: gap >= 0 ? "Over" : "Under", why: `projected ${nd1(fc.D.ea + fc.D.eh)} vs ${L}` });
+  // Dec 17 (kept for the next calibration): overs at a 6.5+ line (161–145, +8.8u through Dec 16), and the two teams' recent
+  // totals (average of each team's last 5 games, 3+ needed) 0.75+ goals over the line → over (38–41, −9.2u through Dec 16)
+  if (L >= 6.5) out.push({ k: "hi", name: "Over at a 6.5+ line", side: "Over", why: `line ${L}` });
+  const rt = t => { const T = GAMES.filter(x => done(x) && x.d < g.d && (x.h === t || x.a === t)).sort((a, b) => a.d.localeCompare(b.d)).slice(-5).map(x => +x.hs + +x.as); return T.length >= 3 ? T.reduce((a, b) => a + b, 0) / T.length : null; };
+  const ra = rt(g.a), rh = rt(g.h), rec = ra != null && rh != null ? (ra + rh) / 2 : null;
+  if (rec != null && rec - L >= 0.75) out.push({ k: "recent", name: "Recent totals 0.75+ over the line", side: "Over", why: `last 5 games averaged ${nd1(rec)} goals vs ${L}` });
   return { L, P, out, underWarn: L >= 6.5 };
 }
 var emWatchCache = null;
@@ -7592,11 +7598,13 @@ function emSection(g, C, K) {
     <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
   const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet";
   const watch = `<details class="ndsec" open><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
-    ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">Neither watch idea applies to this game.</li>`) +
+    ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">No watch idea applies to this game.</li>`) +
       (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
     <li><b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
     <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
     <li><b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
+    <li><b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
+    <li><b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
