@@ -608,6 +608,43 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
 .ptable td.dim { color: var(--muted); }
 .ptable small { color: var(--muted); }
 .pos { color: var(--turf); } .neg { color: var(--live); }
+/* At a glance strip + game-card flags (Dec 17 clean layout) */
+#glance { background: var(--surface); border: 2px solid #b45309; border-radius: 12px; padding: 12px 14px; display: grid; gap: 8px; }
+.gl-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.gl-title { font-family: var(--display); font-weight: 700; font-size: 1.25rem; text-transform: uppercase; letter-spacing: .02em; color: #b45309; }
+.gl-sum { font-size: .95rem; } .gl-warnc { color: #b45309; }
+.gl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.gl-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); }
+.gl-row.gl-TOP { background: color-mix(in srgb, #b45309 12%, var(--surface)); border-color: #b45309; }
+.gl-row.gl-NEWS { background: color-mix(in srgb, #d97706 10%, var(--surface)); border-color: #d97706; border-style: dashed; }
+.gl-pick { font-family: var(--display); font-weight: 700; font-size: 1.2rem; letter-spacing: .01em; }
+.gl-tag { font-size: .78rem; font-weight: 600; padding: 1px 7px; border-radius: 999px; background: color-mix(in srgb, #1e6b3a 14%, var(--surface)); color: var(--turf); border: 1px solid var(--turf); }
+.gl-game { font-size: .9rem; } .gl-row .gl-note, .gl-flag .gl-note { flex-basis: 100%; font-size: .85rem; color: #b45309; }
+.gl-skip, .gl-empty, .gl-foot { margin: 0; font-size: .88rem; } .gl-foot { text-align: right; }
+.gl-wlab { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 4px; background: color-mix(in srgb, #2563eb 14%, var(--surface)); color: #1d4ed8; }
+.gl-row.gl-W { border-color: color-mix(in srgb, #2563eb 45%, var(--line)); }
+.gl-watch > summary { cursor: pointer; font-size: .9rem; } .gl-watch > ul { margin-top: 6px; }
+:root[data-theme="dark"] .gl-wlab { color: #93c5fd; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gl-wlab { color: #93c5fd; } }
+.gl-cardflags { display: grid; gap: 5px; }
+.gl-flag { padding: 6px 9px; border-radius: 7px; border: 1px solid var(--line); font-size: .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
+.gl-flag.gl-TOP { border: 2px solid #b45309; background: color-mix(in srgb, #b45309 12%, var(--surface)); }
+.gl-flag.gl-NEWS { border: 2px dashed #d97706; background: color-mix(in srgb, #d97706 8%, var(--surface)); }
+.gl-flag.gl-W { border-color: color-mix(in srgb, #2563eb 45%, var(--line)); }
+.gl-flag .gl-pick { font-size: 1.05rem; }
+.game.gl-hasTOP { border: 2px solid #b45309; box-shadow: 0 0 0 3px color-mix(in srgb, #b45309 15%, transparent); }
+.game.gl-hasNEWS { border: 2px dashed #d97706; }
+.game.gl-quiet:not(:hover) { opacity: .93; }
+/* cleaner folds */
+details.fold { border: 1px solid var(--line); border-radius: 10px; background: var(--surface); padding: 10px 14px; }
+details.fold > summary { cursor: pointer; font-family: var(--display); font-weight: 700; font-size: 1.15rem; text-transform: uppercase; letter-spacing: .01em; }
+details.fold > summary .dim { font-family: var(--body); font-weight: 400; font-size: .9rem; text-transform: none; }
+details.fold[open] > summary { margin-bottom: 8px; }
+.od-t10 tr.od-pass td { opacity: .55; }
+/* forecast box folds on finished games; status chip in the card header is text, not the .final box */
+.fwfold > summary { cursor: pointer; list-style: none; } .fwfold > summary::-webkit-details-marker { display: none; }
+.fwfold:not([open]) > summary .fwtop::after { content: "▸ tap for the forecast details"; display: block; flex-basis: 100%; font-size: .8rem; color: var(--muted); }
+.fwfold[open] > summary { margin-bottom: 6px; }
+.meta .final { border: 0; padding: 0; background: none; display: inline; border-radius: 0; }
 </style>
 
 <main>
@@ -618,6 +655,8 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
     </div>
     <div class="updated" id="updated"></div>
   </header>
+
+  <section id="glance" hidden aria-label="At a glance"></section>
 
   <nav class="tabs" role="tablist" aria-label="Sections">
     <button type="button" role="tab" data-go="games">Games</button>
@@ -2460,9 +2499,9 @@ function nhlCardPick(g) {
   const { fc, cands, sel } = C, D = fc.D, fin = done(g), P1 = fc.P1;
   const shown = ["ml", "pl", "tot"].map(mk => sel[mk]).filter(Boolean).concat(cands.filter(c => c.play && !Object.values(sel).includes(c)));
   const B = [NFW.forecast(g, { backupA: true }), NFW.forecast(g, { backupH: true })];
-  return `<div class="cardpick fwcard">
+  return `<div class="cardpick fwcard"><details class="fwfold"${fin ? "" : " open"}><summary>
     <div class="fwtop"><span class="olabel">Forecast</span><span>expected score (means) <b>${g.a} ${D.ea.toFixed(1)} – ${D.eh.toFixed(1)} ${g.h}</b></span>
-      <span class="dim">regulation ${g.a} ${pc1(D.pA)} · tie ${pc1(D.pD)} · ${g.h} ${pc1(D.pH)}</span></div>
+      <span class="dim">regulation ${g.a} ${pc1(D.pA)} · tie ${pc1(D.pD)} · ${g.h} ${pc1(D.pH)}</span></div></summary>
     ${shown.length ? `<div class="fbwrap"><table class="fstats fwtab"><tr><th>Market</th><th>Pick</th><th>Raw P</th><th>Market P</th><th>Final P</th><th>Odds</th><th>Fair</th><th>EV</th><th></th></tr>
       ${shown.map(c => `<tr class="${c.play ? "fwplay" : ""}"><td>${NFW.MK[c.mk].split(" (")[0]}</td><td><b>${c.label}</b></td><td>${pc1(c.raw)}</td><td>${pc1(c.mkt)}</td><td><b>${pc1(c.p)}</b></td><td>${fmtOdds(c.price)}</td><td class="dim">${fmtOdds(c.fair)}</td><td class="${c.ev >= 0 ? "pos" : "neg"}">${evTxt(c.ev)}</td><td>${fwDec(g, c)} ${fwRes(g, c)}</td></tr>`).join("")}</table></div>`
       : `<p class="dim">No sportsbook price for this game: forecast only (PASS).</p>`}
@@ -2470,7 +2509,7 @@ function nhlCardPick(g) {
     <div class="fwline"><span class="olabel">Schedule</span><b>${g.a}</b> ${fc.SA.notes.join(", ") || "–"} <span class="dim">·</span> <b>${g.h}</b> ${fc.SH.notes.join(", ") || "–"}</div>
     <div class="fwline"><span class="olabel">Lineup</span>${!fc.LA.known && !fc.LH.known ? `<span class="dim">no injury report saved for this game</span>` : `<b>${g.a}</b> ${fc.LA.out.join("; ") || "no new absences"} <span class="dim">·</span> <b>${g.h}</b> ${fc.LH.out.join("; ") || "no new absences"}`}</div>
     <details class="books"><summary>Matchup report</summary>${fwReport(g, C, B)}</details>
-  </div>`;
+  </details></div>`;
 }
 function fwReport(g, C, B) {
   const { fc, P } = C, D = fc.D, F = fc.F, Lp = fc.L.parts, P1 = fc.P1;
@@ -6611,12 +6650,13 @@ function finalRule(c) {
   const best = Rs.map(R => { const t = R.test(c); return { R, miss: R.need.filter((_, i) => !t[i]) }; }).sort((a, b) => a.miss.length - b.miss.length)[0];
   return { bet: false, H, why: `${Rs.length > 1 ? `closest rule, ${best.R.name}: ` : ""}${best.miss.map(m => `✗ ${m}`).join("; ")}`, R: best.R, short: best.miss.length === 1 };
 }
+const FOLD = {}; document.addEventListener("toggle", e => { const d = e.target; if (d && d.classList && d.classList.contains("fold") && d.id) FOLD[d.id] = d.open; }, true);
 let fdFilt = "all"; try { fdFilt = localStorage.getItem(KEY + "fdfilt") === "bet" ? "bet" : "all"; } catch {}
 // the week shown in the Final decision table: "now" (next 8 days) or a week number; picked from its menu or the weekly record
 let fdWeek = "now"; try { fdWeek = localStorage.getItem(KEY + "fdweek") || "now"; } catch {}
 const setFdWeek = w => { fdWeek = String(w); try { localStorage.setItem(KEY + "fdweek", fdWeek); } catch {} rulesSection(); };
 document.addEventListener("change", e => { if (e.target && e.target.id === "fdWeek") setFdWeek(e.target.value); });
-document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("#fdWeeks button[data-fdw]"); if (!b) return; setFdWeek(b.dataset.fdw); const h = $("fdHead"); if (h) h.scrollIntoView({ behavior: "smooth", block: "start" }); });
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("#fdWeeks button[data-fdw]"); if (!b) return; FOLD.foldFd = true; setFdWeek(b.dataset.fdw); const h = $("fdHead"); if (h) h.scrollIntoView({ behavior: "smooth", block: "start" }); });
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("#fdFilt button[data-fd]"); if (!b) return;
   fdFilt = b.dataset.fd; try { localStorage.setItem(KEY + "fdfilt", fdFilt); } catch {}
   document.querySelectorAll("#fdFilt button").forEach(x => x.setAttribute("aria-pressed", String(x.dataset.fd === fdFilt)));
@@ -6687,13 +6727,15 @@ function rulesSection() {
     <div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
       ${RULES.map(R => `<tr><td><b>${R.name}</b></td><td class="dim">${what(R)}</td><td class="wrap">${R.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${st(rec[R.id])}</td></tr>`).join("")}
       ${RULES.length ? "" : `<tr><td colspan="4" class="dim wrap">No rules yet. They're built from this league's own records once enough games are graded with saved betting splits (see the Summary tab); until then every pick is PASS.</td></tr>`}<tr class="srtotal"><td><b>All rule plays</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(all)}</td></tr></table></div>
-    <h3 id="fdHead">Final decision · every game</h3>
+    <details class="fold" id="foldFd"${FOLD.foldFd ? " open" : ""}><summary id="fdHead">Final decision · every game <span class="dim">· ${nBet} BET of ${nPick} picks · tap to show</span></summary>
     <p class="sub">${nPick ? `<b>${nBet} BET</b> · ${nPick - nBet} PASS across ${games.length} game${games.length === 1 ? "" : "s"}` : `No lines yet for the ${games.length} game${games.length === 1 ? "" : "s"}`} (${scope})${selBet.length || selPass.length ? `. Finished: BET ${wlTxt(wl(selBet), true)} · PASS picks ${wlTxt(wl(selPass), true)}` : ""}. BET = the pick passes one of My rules; every other pick is PASS, with what it missed${near.length ? `. ${near.length} pick${near.length === 1 ? " is" : "s are"} one check short` : ""}.${NHL ? "" : " 2nd-half picks join at halftime."}</p>
     <div class="sorter" id="fdFilt">${weekSel}<span class="label">Show</span><button type="button" data-fd="all" aria-pressed="${fdFilt === "all"}">All games <span class="dim">${nPick}</span></button><button type="button" data-fd="bet" aria-pressed="${fdFilt === "bet"}">BET only <span class="dim">${nBet}</span></button></div>
     <div class="fdtotal" id="fdTotal" aria-live="polite"></div>
     <div class="avgwrap"><table class="ptable fdtable${fdFilt === "bet" ? " fdbetonly" : ""}" id="fdTable"><tr><th>Game</th><th>Final decision</th><th>Bet</th><th>Pick</th><th>Chance</th><th>Page decision</th><th>Sharp money</th><th>Bets / money on pick</th><th>${NHL ? "Price" : "Line move since open"}</th><th class="g-start">Why</th><th class="g-start">Result</th></tr>
       ${fdBody || `<tr><td colspan="11" class="dim">${fdWeek === "now" ? "No games in the next 8 days." : "No games that week."}</td></tr>`}
       ${nBet ? "" : `<tr class="fdnone"><td colspan="11" class="dim">${fdWeek === "now" ? "No pick passes a rule right now. Betting splits usually post a day or two before kickoff, 1st-half lines about a day before, and 2nd-half lines at halftime, so check back." : "No pick passed a rule that week."}</td></tr>`}</table></div>
+    </details>
+    <details class="fold" id="foldWk"${FOLD.foldWk ? " open" : ""}><summary>Week-by-week record and skip list <span class="dim">· tap to show</span></summary>
     <h3>Final decision record · week by week</h3>
     <p class="sub">Every finished pick graded: BET = the picks that passed My rules (what you'd have bet), PASS = the picks you skipped, to check the rules are skipping the right ones. Tap a week to show its games above.</p>
     <div class="avgwrap"><table class="ptable" id="fdWeeks"><tr><th>Week</th><th class="g-start">BET record</th><th>BET picks</th><th class="g-start">PASS picks (skipped)</th><th class="g-start">BET season so far</th>${NHL ? `<th class="g-start">Moneyline (every pick)</th><th>Puck line (every pick)</th><th>Total (every pick)</th>` : ""}</tr>
@@ -6701,7 +6743,7 @@ function rulesSection() {
       ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTxt(wl(all), true)}</td><td>${all.length}</td><td class="g-start">${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
     <h3>Skip these</h3>
     <ul class="dmlist">${RULE_SKIP.map(([a, b]) => `<li><b>${a}</b> <span class="dim">· ${b}</span></li>`).join("")}</ul>
-    <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Only four weeks of games so far, and no betting splits saved yet. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick's real moneyline price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p>`;
+    <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Only four weeks of games so far, and no betting splits saved yet. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick's real moneyline price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p></details>`;
   // the column dropdowns (Sharp money, Bets / money on pick, Result), the same as the Picks tab's tables
   queueMicrotask(applySharpFilter);
   try { oneDecisionSection(); } catch (e) { const b = $("oneBox"); if (b) b.innerHTML = `<p class="dim">The one decision table could not be built: ${e.message}</p>`; }
@@ -6806,7 +6848,7 @@ function oneDecisionSection() {
   const top10 = !ranked.length ? "" : `<h3 class="od-t10h">Top 10 bets${odDay ? ` · ${dayLabel(odDay)}` : ""}</h3><div class="avgwrap"><table class="ptable od-t10">
     <tr><th>#</th><th>Game</th><th>Bet</th><th>Pick</th><th>Verdict</th><th>Chance</th><th title="The model's Raw P minus the no-vig market chance">vs market</th><th>Checklist</th>${anyDone ? "<th>Result</th>" : ""}</tr>
     ${ranked.map((r, i) => { const { g, c, V } = r, t = OD_TIER[V.tier];
-      return `<tr class="${V.tier === "TOP" ? "strongrow" : ""}"><td><b>${i + 1}</b></td><td><b>${g.a}</b> @ <b>${g.h}</b><div class="dim">${when(g)}</div></td><td class="dim">${what(c)}</td>
+      return `<tr class="${V.tier === "TOP" ? "strongrow" : V.tier === "PASS" ? "od-pass" : ""}"><td><b>${i + 1}</b></td><td><b>${g.a}</b> @ <b>${g.h}</b><div class="dim">${when(g)}</div></td><td class="dim">${what(c)}</td>
         <td class="score">${c.pick}</td><td><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span></td><td><b>${pct(c)}</b></td><td>${edgeCell(V)}</td><td>${ckCell(V)}</td>${anyDone ? `<td>${resCell(c)}</td>` : ""}</tr>`; }).join("")}</table></div>`;
   const weekSel = `<label class="fdweek"><span class="label">Week</span><select id="odWeek" aria-label="Week for the one decision table"><option value="now"${fdWeek === "now" ? " selected" : ""}>Now · next 8 days</option>${weeks.map(w => `<option value="${w}"${String(w) === String(fdWeek) ? " selected" : ""}>${weekName(w)}</option>`).join("")}</select></label>`;
   box.innerHTML = `
@@ -7095,10 +7137,12 @@ document.addEventListener("change", e => { const s = e.target.closest && e.targe
     const status = fin ? `<span class="final">${g.st}</span>`
       : g.s === "in" ? `<span class="soon" style="color:var(--live)">${g.st}</span>`
       : `<span class="soon">${kickText(g)}</span>`;
-    return `<article class="game">
+    const gf = glanceCard(g), gc = /gl-flag gl-TOP/.test(gf) ? " gl-hasTOP" : /gl-flag gl-NEWS/.test(gf) ? " gl-hasNEWS" : "";
+    return `<article class="game${gc}">
       <div class="meta">${status}<span>${slotChip(g)}${season ? "Week " + g.w + " · " : ""}${g.tv || ""}</span></div>
       ${teamRow(g.a, g.as, fin, fin && as < hs, g.n ? null : "away")}
       ${teamRow(g.h, g.hs, fin, fin && hs < as, g.n ? null : "home")}
+      ${gf}
       <div class="cswrap" data-g="${g.id}">${cardScores(g)}</div>
       ${cardOdds(g)}
       ${cardPick(g)}
@@ -7582,7 +7626,7 @@ function emSection(g, C, K) {
   const n2 = v => v == null || isNaN(v) ? "–" : v.toFixed(2), s2 = v => v == null || isNaN(v) ? "–" : ndSg(v);
   const dimRow = (lbl, why) => `<tr><td>${lbl}</td><td colspan="2" class="dim">${why}</td></tr>`;
   const r = (lbl, f, b) => `<tr><td>${b ? `<b>${lbl}</b>` : lbl}</td><td>${b ? `<b>${f(L.a)}</b>` : f(L.a)}</td><td>${b ? `<b>${f(L.h)}</b>` : f(L.h)}</td></tr>`;
-  const ladder = `<details class="ndsec" open><summary><b>Lean projected score (§8): ${A} ${n2(L.a.fin2)} – ${n2(L.h.fin2)} ${H}</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Calculation row</th><th>${A} goals</th><th>${H} goals</th></tr>
+  const ladder = `<details class="ndsec"><summary><b>Lean projected score (§8): ${A} ${n2(L.a.fin2)} – ${n2(L.h.fin2)} ${H}</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Calculation row</th><th>${A} goals</th><th>${H} goals</th></tr>
     ${r("5-on-5 baseline", x => "+" + n2(x.x5))}
     ${dimRow("Predictive rating, SOS and opponent-split residuals", "inside the 5-on-5 baseline (opponent-adjusted ratings), not added again; the split cross-check is in §7 below")}
     ${r("Power play / penalty kill", x => s2(x.xp))}${r("Other strength states (shorthanded)", x => s2(x.xs))}
@@ -7606,13 +7650,13 @@ function emSection(g, C, K) {
     <p class="dim">Shrunk rate = n ÷ (n + ${EM_K}) × split + ${EM_K} ÷ (n + ${EM_K}) × the wider rate. Formula: away road xGF/60 × home home xGA/60 ÷ league ${n2(60 * fc.F.L5)} × ${Math.round(fc.F.m5g)} 5v5 minutes ÷ 60. Shown as an independent cross-check, not added to the projection (that would double count venue and opponent). A gap over 0.30 goals fails the "independent models agree" gate.</p></details>`;
   const clsChip = c => `<span class="dec dec-${/^High/.test(c) ? "TOP" : /^Standard/.test(c) ? "NEWS" : "PASS"}">${c}</span>`;
   const evS = v => isNaN(v) ? "–" : `<span class="${v >= 0 ? "pos" : "neg"}">${evTxt(v)}</span>`;
-  const monitor = `<details class="ndsec" open><summary><b>Edge Monitor (§11)</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Screen</th><th>Side</th><th>Gap</th><th>EV at price</th><th>Class</th></tr>
+  const monitor = `<details class="ndsec"><summary><b>Edge Monitor (§11)</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Screen</th><th>Side</th><th>Gap</th><th>EV at price</th><th>Class</th></tr>
     ${E.S.map(s => `<tr><td>${s.name}<br><span class="dim">${s.txt}</span></td><td><b>${s.pick}</b></td><td>${s.unit === "pp" ? `${s.gap >= 0 ? "+" : "−"}${Math.abs(s.gap).toFixed(1)} pp` : `${s.gap.toFixed(2)}`}</td><td>${evS(s.ev)}</td><td>${clsChip(s.cls)}${s.raw !== s.cls && !/no price/.test(s.cls) ? ` <span class="dim">(gap ${s.raw}, EV not positive)</span>` : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="dim">No price saved for this game.</td></tr>`}</table></div>
     <p class="dim">Thresholds (Standard / High): margin and total 0.40 / 0.70 goals, team total 0.30 / 0.50, no-vig edges 4 / 7 pp. Model = the independent (raw) projection. Regulation, 1st-period and team-total prices aren't collected, so those screens are left out or shown without EV. A screen only counts with a positive EV at the available price.</p>
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Probability (§9–10)</th><th>Model</th><th>No-vig market</th></tr>${E.prob.map(([k, m, n]) => `<tr><td>${k}</td><td>${pc1(m)}</td><td>${n == null ? "–" : pc1(n)}</td></tr>`).join("")}</table></div>
     <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
   const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet";
-  const watch = `<details class="ndsec" open><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
+  const watch = `<details class="ndsec"><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
     ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">No watch idea applies to this game.</li>`) +
       (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
     <li><b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
@@ -7624,7 +7668,7 @@ function emSection(g, C, K) {
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
-  const gates = `<details class="ndsec" open><summary><b>Qualification gates (§14): ${G.filter(x => x[1] === true).length} of ${G.length} pass</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Condition</th><th></th><th>This game</th><th>If it fails</th></tr>
+  const gates = `<details class="ndsec"><summary><b>Qualification gates (§14): ${G.filter(x => x[1] === true).length} of ${G.length} pass</b></summary><div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Condition</th><th></th><th>This game</th><th>If it fails</th></tr>
     ${G.map(([c, ok, why, act]) => `<tr><td>${c}</td><td>${gk(ok)}</td><td class="dim">${why}</td><td>${ok === true ? "" : act}</td></tr>`).join("")}</table></div></details>`;
   const recRows = (o, keys) => !o ? "no finished games yet" : keys.filter(k => o[k]).map(k => `${k} ${lcRec(o[k])}`).join(" · ") || "no finished games yet";
   const ks = ["High", "Standard", "PASS"];
@@ -7740,7 +7784,7 @@ function nhlDeepRender() {
   const { fc, P } = C, F = fc.F, D = fc.D, Lp = fc.L.parts, day = NFW.etDay(g), A = g.a, H = g.h;
   const rating = t => 60 * F.L5 * ((F.O[t] ?? 1) - (F.D[t] ?? 1));   // opponent-adjusted 5-on-5 xG differential per 60 vs an average team
   const GL = { [A]: ndGames(A, day), [H]: ndGames(H, day) };
-  const sec = (title, items, body) => `<details class="ndsec" open><summary><b>${title}</b></summary>
+  const sec = (title, items, body) => `<details class="ndsec"><summary><b>${title}</b></summary>
     <ul class="ndchk">${items.map(([t, k, note]) => `<li>${ndChip(k)} ${t}${note ? ` <span class="dim">· ${note}</span>` : ""}</li>`).join("")}</ul>${body}</details>`;
   const tbl = (head, rows) => `<div class="avgwrap"><table class="fstats ndtab"><tr>${head.map(h => `<th>${h}</th>`).join("")}</tr>${rows.map(r => `<tr>${r.map(c => `<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`;
   const both = f => [A, H].map(t => [`<b>${t}</b>`, ...f(t, GL[t])]);
@@ -7905,6 +7949,55 @@ function nhlDeepRender() {
     <h3>Deep matchup detail</h3>${S1}${S2}${S3}${S4}${S5}${S6}${S7}${S8}${S9}${S10}${S12}`;
 }
 
+// ── AT A GLANCE (Dec 17 clean layout, display only: no bet logic here) ──
+// The strip under the title on every tab: the next games' ★ TOP BET picks (Rating edge 0.5+ puck line), picks that still need
+// the starting goalies confirmed, home picks skipped because our goalie is better, and the totals watch flags.
+// The game cards on the Games tab get the same flags on top. Verdicts come from oneVerdict / emWatchOf unchanged.
+function glanceOf(g) {
+  const o = { bets: [], skip: [], watch: null };
+  if (!NHL || !NFW || done(g)) return o;
+  try { odCands(g).forEach(c => { const V = oneVerdict(c);
+    if (V.tier !== "PASS") o.bets.push({ c, V });
+    else if (c.kind === "pl" && c.home && c.ck && c.ck.projW && c.ck.rg && c.ck.gk) o.skip.push({ c, V }); }); } catch {}
+  try { const C = NFW.card(g); if (C) { const W = emWatchOf(g, C); if (W && W.out.length) o.watch = W; } } catch {}
+  o.bets.sort((a, b) => OD_ORD[a.V.tier] - OD_ORD[b.V.tier]);
+  return o;
+}
+const glTag = V => V.F.H.some(R => R.id === "hRateG") ? `<span class="gl-tag">+ their goalie better</span>` : "";
+const glWatchTxt = W => { const by = {}; W.out.forEach(w => (by[w.side] = by[w.side] || []).push(w.name.replace(/ (over|→ over)$/i, ""))); return Object.entries(by).map(([s, n]) => `<b>${s} ${W.L}</b> <span class="dim">(${n.join(", ")})</span>`).join(" · "); };
+// one flag block for a game card on the Games tab
+function glanceCard(g) {
+  const o = glanceOf(g); let h = "";
+  o.bets.forEach(({ c, V }) => { const t = OD_TIER[V.tier];
+    h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
+  o.skip.forEach(({ c }) => { h += `<div class="gl-flag gl-SKIP"><span class="dec dec-PASS">PASS</span> <span class="dim">${c.pick} · home pick with our goalie better (skip rule)</span></div>`; });
+  if (o.watch) h += `<div class="gl-flag gl-W"><span class="gl-wlab">Totals watch</span> ${glWatchTxt(o.watch)}</div>`;
+  return h ? `<div class="gl-cardflags">${h}</div>` : "";
+}
+function glanceStrip() {
+  const box = $("glance"); if (!box) return;
+  if (!NHL || !NFW) { box.hidden = true; return; }
+  const now = Date.now();
+  // in progress, or starting within the next 30 hours (today's and tomorrow morning's games)
+  const up = GAMES.filter(g => !done(g) && (g.s === "in" || (Date.parse(g.d) - now < 30 * 36e5 && Date.parse(g.d) > now - 6 * 36e5))).sort((a, b) => a.d.localeCompare(b.d));
+  const bets = [], skips = [], watch = [];
+  up.forEach(g => { const o = glanceOf(g); o.bets.forEach(b => bets.push({ g, ...b })); o.skip.forEach(s => skips.push({ g, ...s })); if (o.watch) watch.push({ g, W: o.watch }); });
+  bets.sort((a, b) => OD_ORD[a.V.tier] - OD_ORD[b.V.tier] || a.g.d.localeCompare(b.g.d));
+  const when = g => g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
+  const game = g => `<b>${g.a}</b> @ <b>${g.h}</b> <span class="dim">· ${when(g)}</span>`;
+  const betRow = ({ g, c, V }) => { const t = OD_TIER[V.tier];
+    return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
+  const nTop = bets.filter(b => b.V.tier === "TOP").length, nNews = bets.filter(b => b.V.tier === "NEWS").length;
+  const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${watch.length ? ` · ${watch.length} totals watch` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
+    : `<span class="dim">No games in the next 30 hours.</span>`;
+  box.hidden = false;
+  box.innerHTML = `<div class="gl-head"><span class="gl-title">At a glance</span><span class="gl-sum">${head}</span></div>
+    ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge 0.5+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
+    ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>`).join(", ")}</p>` : ""}
+    ${watch.length ? `<details class="gl-watch"><summary><span class="gl-wlab">Totals watch</span> ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W">${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
+    <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">Full verdicts on Final decision →</button></p>`;
+}
+document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-gl-go]"); if (!b) return; const t = document.querySelector(`.tabs button[data-go="${b.dataset.glGo}"]`); if (t) t.click(); });
 // Tabs: Games, Picks, Results, Teams, How it works. The week and team pickers apply to the first three.
 const TABS = ["games", "summary", "final", "picks", "matchup", "playoffs", "about"];   // "results" hidden by request (its tab button too)   // "teams" hidden by request
 if (window.NFL_MOBILE) { const b = document.querySelector('.tabs button[data-go="matchup"]'); if (b) b.textContent = "Deep"; }
@@ -7992,6 +8085,7 @@ $("modelRecord").textContent = `Picking winners this season: home/away model ${r
 $("mpRecord").textContent = `Season record: home/away ${record("split")}; standard ${record("standard")}.`;
 $("updated").textContent = "Scores as of " + new Date(UPDATED).toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 render();
+try { glanceStrip(); } catch (e) { const b = $("glance"); if (b) { b.hidden = false; b.innerHTML = `<p class="dim">At a glance could not be built: ${e.message}</p>`; } }
 })();
 </script>
 
