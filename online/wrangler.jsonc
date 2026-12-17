@@ -7,7 +7,7 @@
     "directory": "./public",
     "binding": "ASSETS"
   },
-  // every hour at :17 the worker starts the GitHub update (see src/worker.js)
-  "triggers": { "crons": ["17 * * * *"] },
+  // no cron: free plan allows 5 per account; the PC's scheduled task publishes this page
+  "triggers": { "crons": [] },
   "workers_dev": true
 }
