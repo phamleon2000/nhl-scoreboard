@@ -626,14 +626,16 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
 .gl-game { font-size: .9rem; } .gl-row .gl-note, .gl-flag .gl-note { flex-basis: 100%; font-size: .85rem; color: #b45309; }
 .gl-skip, .gl-empty, .gl-foot { margin: 0; font-size: .88rem; } .gl-foot { text-align: right; }
 .gl-wlab { font-size: .72rem; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; padding: 2px 7px; border-radius: 4px; background: color-mix(in srgb, #2563eb 14%, var(--surface)); color: #1d4ed8; }
-.gl-row.gl-W { border-color: color-mix(in srgb, #2563eb 45%, var(--line)); }
+.gl-row.gl-W { border: 2px solid #2563eb; background: color-mix(in srgb, #2563eb 8%, var(--surface)); }
 .gl-watch > summary { cursor: pointer; font-size: .9rem; } .gl-watch > ul { margin-top: 6px; }
 :root[data-theme="dark"] .gl-wlab { color: #93c5fd; } @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .gl-wlab { color: #93c5fd; } }
 .gl-cardflags { display: grid; gap: 5px; }
 .gl-flag { padding: 6px 9px; border-radius: 7px; border: 1px solid var(--line); font-size: .9rem; display: flex; flex-wrap: wrap; align-items: center; gap: 3px 8px; }
 .gl-flag.gl-TOP { border: 2px solid #b45309; background: color-mix(in srgb, #b45309 12%, var(--surface)); }
 .gl-flag.gl-NEWS { border: 2px dashed #d97706; background: color-mix(in srgb, #d97706 8%, var(--surface)); }
-.gl-flag.gl-W { border-color: color-mix(in srgb, #2563eb 45%, var(--line)); }
+.gl-wc { color: #2563eb; }
+.gl-flag.gl-W { border: 2px solid #2563eb; background: color-mix(in srgb, #2563eb 9%, var(--surface)); }
+.dec-WATCH { background: #2563eb; color: #fff; border-color: #2563eb; }
 .gl-flag .gl-pick { font-size: 1.05rem; }
 .game.gl-hasTOP { border: 2px solid #b45309; box-shadow: 0 0 0 3px color-mix(in srgb, #b45309 15%, transparent); }
 .game.gl-hasNEWS { border: 2px dashed #d97706; }
@@ -8028,7 +8030,7 @@ function glanceCard(g) {
     h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
   o.skip.forEach(({ c }) => { h += `<div class="gl-flag gl-SKIP"><span class="dec dec-PASS">PASS</span> <span class="dim">${c.pick} · home pick with our goalie better (skip rule)</span></div>`; });
   if (o.tot) h += `<div class="gl-flag gl-BET"><span class="dec dec-BET">TOTALS RULE</span> <b class="gl-pick">Over ${o.tot.W.L}</b> <span class="dim">${o.tot.H.map(T => T.name).join(" · ")}</span>${totGoalieWarn(g) ? `<div class="gl-note">⚠ ${totGoalieWarn(g)}</div>` : ""}</div>`;
-  if (o.watch) h += `<div class="gl-flag gl-W"><span class="gl-wlab">Totals watch</span> ${glWatchTxt(o.watch)}</div>`;
+  if (o.watch && !o.tot) h += `<div class="gl-flag gl-W"><span class="dec dec-WATCH">👁 WATCH</span> ${glWatchTxt(o.watch)} <span class="dim">· watch only, not a bet</span>${o.watch.out.some(w => w.k === "weakg") && totGoalieWarn(g) ? `<div class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</div>` : ""}</div>`;
   return h ? `<div class="gl-cardflags">${h}</div>` : "";
 }
 function glanceStrip() {
@@ -8038,21 +8040,21 @@ function glanceStrip() {
   // in progress, or starting within the next 30 hours (today's and tomorrow morning's games)
   const up = GAMES.filter(g => !done(g) && (g.s === "in" || (Date.parse(g.d) - now < 30 * 36e5 && Date.parse(g.d) > now - 6 * 36e5))).sort((a, b) => a.d.localeCompare(b.d));
   const bets = [], skips = [], watch = [], tots = [];
-  up.forEach(g => { const o = glanceOf(g); if (o.tot) tots.push({ g, ...o.tot }); o.bets.forEach(b => bets.push({ g, ...b })); o.skip.forEach(s => skips.push({ g, ...s })); if (o.watch) watch.push({ g, W: o.watch }); });
+  up.forEach(g => { const o = glanceOf(g); if (o.tot) tots.push({ g, ...o.tot }); o.bets.forEach(b => bets.push({ g, ...b })); o.skip.forEach(s => skips.push({ g, ...s })); if (o.watch && !o.tot) watch.push({ g, W: o.watch }); });
   bets.sort((a, b) => OD_ORD[a.V.tier] - OD_ORD[b.V.tier] || a.g.d.localeCompare(b.g.d));
   const when = g => g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
   const game = g => `<b>${g.a}</b> @ <b>${g.h}</b> <span class="dim">· ${when(g)}</span>`;
   const betRow = ({ g, c, V }) => { const t = OD_TIER[V.tier];
     return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
   const nTop = bets.filter(b => b.V.tier === "TOP").length, nNews = bets.filter(b => b.V.tier === "NEWS").length;
-  const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${tots.length ? ` · <b>${tots.length} totals rule bet${tots.length === 1 ? "" : "s"}</b>` : ""}${watch.length ? ` · ${watch.length} totals watch` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
+  const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${tots.length ? ` · <b>${tots.length} totals rule bet${tots.length === 1 ? "" : "s"}</b>` : ""}${watch.length ? ` · <b class="gl-wc">👁 ${watch.length} watch</b>` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
     : `<span class="dim">No games in the next 30 hours.</span>`;
   box.hidden = false;
   box.innerHTML = `<div class="gl-head"><span class="gl-title">At a glance</span><span class="gl-sum">${head}</span></div>
     ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge 0.5+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
     ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span><span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totGoalieWarn(g) ? `<span class="gl-note">⚠ ${totGoalieWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>`).join(", ")}</p>` : ""}
-    ${watch.length ? `<details class="gl-watch"><summary><span class="gl-wlab">Totals watch</span> ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W">${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
+    ${watch.length ? `<details class="gl-watch" open><summary><span class="dec dec-WATCH">👁 WATCH</span> Totals watch: ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W"><span class="dec dec-WATCH">👁 WATCH</span>${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
     <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">Full verdicts on Final decision →</button></p>`;
 }
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-gl-go]"); if (!b) return; const t = document.querySelector(`.tabs button[data-go="${b.dataset.glGo}"]`); if (t) t.click(); });
