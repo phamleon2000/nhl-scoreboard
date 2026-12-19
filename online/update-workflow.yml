@@ -1,7 +1,7 @@
 name: Update NHL Scoreboard
 
 # Runs by itself in the cloud (your PC can be off). One run stays on for about 5.5 hours and checks
-# every 30 minutes (:00 and :30). It updates and publishes when an NHL game starts within 2 hours or
+# every 30 minutes (:00 and :30), every 10 minutes while a game is near or on. It updates and publishes when an NHL game starts within 2 hours or
 # is being played, and at least once every 6 hours otherwise (to grade finished games). When it ends
 # it starts the next run itself. The 6-hour schedule below only restarts the chain if it ever stops.
 on:
@@ -65,7 +65,8 @@ jobs:
               try { & ./online/save-data.ps1 } catch { "Saving data failed: $($_.Exception.Message)" }
               $lastRun = Get-Date
             } else { "=== $((Get-Date).ToUniversalTime().ToString('u'))  no game within 2 hours, waiting" }
-            $n = Get-Date; $wait = (30 - ($n.Minute % 30)) * 60 - $n.Second
+            $step = if ($soon) { 10 } else { 30 }   # every 10 minutes while a game is near or on (so finished games are graded fast), else 30
+            $n = Get-Date; $wait = ($step - ($n.Minute % $step)) * 60 - $n.Second
             if (((Get-Date) - $start).TotalMinutes + $wait / 60 -ge 320) { break }
             Start-Sleep -Seconds $wait
           }

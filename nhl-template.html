@@ -7309,6 +7309,14 @@ document.querySelector(".mxper").addEventListener("click", e => {
 });
 // Refresh now: live scores into the scoreboard, plus the live odds file (downloaded page); online, reload for the latest published data
 $("liveRefresh").addEventListener("click", () => { if (liveBlocked) { location.reload(); return; } mxPoll(); loadLive(true); });
+// Dec 19 (user "tag change after every game done"): the online page checks every 2 minutes for a newer publish (the cloud
+// update runs every 10 minutes while games are on) and reloads itself, so finished games, records and the color tags update
+// without pressing anything. It waits while you're typing in a box.
+if (location.protocol !== "file:") setInterval(async () => {
+  if (document.hidden) return;
+  try { const r = await fetch("nhl-data.json?t=" + Date.now(), { cache: "no-store" }); if (!r.ok) return; const d = await r.json();
+    if (d.updated && String(d.updated) > String(UPDATED))   /* ISO times compare as text (Safari can't parse 7-digit fractions) */ { const el = document.activeElement; if (!(el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName))) location.reload(); } } catch {}
+}, 120000);
 // Sort switches on the pick tables (one setting for all of them)
 const syncSorters = () => document.querySelectorAll(".sorter button[data-s]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.s === pickSort)));
 syncSorters();
