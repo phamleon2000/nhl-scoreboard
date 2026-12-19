@@ -247,6 +247,9 @@ table.build tr.sum td { font-family: var(--display); font-size: 1.1rem; font-wei
 .dec-TOP { background: #b45309; color: #fff; } .dec-NEWS { background: color-mix(in srgb, #d97706 18%, var(--surface)); color: #92400e; border-color: #d97706; }
 :root[data-theme="dark"] .dec-NEWS { color: #f3c178; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dec-NEWS { color: #f3c178; } }
+.gtag { display: inline-block; font-size: 11px; font-weight: 700; line-height: 1; padding: 3px 7px; border-radius: 999px; margin-right: 6px; vertical-align: 1px; white-space: nowrap; border: 1px solid transparent; }
+.gtag-g { background: #15803d; color: #fff; } .gtag-y { background: #facc15; color: #422006; } .gtag-r { background: #b91c1c; color: #fff; }
+.gtaglegend { margin: 4px 0 8px; }
 .odrec { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 8px; margin: 8px 0 10px; }
 .odrec > div { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); display: grid; gap: 2px; font-variant-numeric: tabular-nums; }
 .od-list{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr));margin-top:12px}
@@ -6586,15 +6589,22 @@ const RULES = BB ? [] : NHL ? [
     test: c => [c.d === "BET", c.mu !== false, c.sv >= 0, !c.chased] },
   { id: "nDeep", part: "fg", kind: "ats", name: "Spread, deep matchup + sharp money", need: ["deep matchup agrees", "sharp money with our pick", NO_CHASE], test: c => [c.mu === true, c.sv > 0, !c.chased] },
 ];
+// Dec 19: color tag on each bet group's record (by units per bet): green = the winning groups (+10% or better a bet),
+// yellow = the middle, about even (−3% to +10%), red = the losing groups (worse than −3%). Fewer than 10 bets: no tag.
+const GT_TXT = { g: "Winning", y: "Middle", r: "Losing" }, GT_WHY = { g: "green: +10% or better a bet", y: "yellow: between −3% and +10% a bet", r: "red: worse than −3% a bet" };
+const gTagOf = (u, n) => !n || n < 10 || isNaN(u) ? "" : u / n >= 0.10 ? "g" : u / n >= -0.03 ? "y" : "r";
+const gTagK = k => k ? `<span class="gtag gtag-${k}" title="${GT_WHY[k]}">${GT_TXT[k]}</span>` : "";
+const gTag = (u, n) => gTagK(gTagOf(u, n));
+const GT_LEGEND = `<p class="dim gtaglegend"><span class="gtag gtag-g">Winning</span>+10% or better a bet · <span class="gtag gtag-y">Middle</span>about even, −3% to +10% · <span class="gtag gtag-r">Losing</span>worse than −3% a bet (groups with fewer than 10 bets get no tag)</p>`;
 const RULE_SKIP = BB ? [] : NHL ? [
-  ["Home puck line picks with our goalie better (removed from the Rating edge rule Dec 17)", "19–20, −1.0 units through Dec 16; 8–12, −4.4 units in the last 5 weeks. The odds already price in the goalie"],
+  ["Home puck line picks with our goalie better (removed from the Rating edge rule Dec 17)", "19–20, −1.0 units through Dec 16; 8–12, −4.4 units in the last 5 weeks. The odds already price in the goalie", "y"],
   ["Lean checklist win-probability and ML-edge filters (60%+, 5+ pp)", "on the puck line picks they kept the weaker bets: 60%+ win chance +27% a bet vs +54% for the rest"],
-  ["Lean checklist total-goals edge", "0.4–0.69 goals: −11.0 units; 0.7+: 13–7, +3.4 units on only 20 games"],
-  ["Moneyline bets (replaced by the puck line Nov 21)", "rating edge 0.5+ on the moneyline was 57–15, +14.6 units; the same picks on the puck line, +27.6 units"],
-  ["Projected winner + better goalie, on the puck line", "−1.5: 43–76, −8.7 units; +1.5: 25–7, +3.6 units (too few to trust)"],
-  ["Home moneyline favorites on their own (the old rule, removed Nov 20)", "87–72, −10.2 units at the real prices; 34–43, −18.9 units in the second half of the season"],
-  ["Away moneyline favorites", "25–18 but −1.6 units at the real prices"], ["Home favorites at −200 or more", "13–4, only +1.1 units: one loss wipes out several wins"],
-  ["Every over/under", "65–59, −6.4 units at the real prices"], ["Sharp money against our pick", "once betting splits are saved, a pick with sharp money against it is PASS"],
+  ["Lean checklist total-goals edge", "0.4–0.69 goals: −11.0 units; 0.7+: 13–7, +3.4 units on only 20 games", "r"],
+  ["Moneyline bets (replaced by the puck line Nov 21)", "rating edge 0.5+ on the moneyline was 57–15, +14.6 units; the same picks on the puck line, +27.6 units", "g"],
+  ["Projected winner + better goalie, on the puck line", "−1.5: 43–76, −8.7 units; +1.5: 25–7, +3.6 units (too few to trust)", "r"],
+  ["Home moneyline favorites on their own (the old rule, removed Nov 20)", "87–72, −10.2 units at the real prices; 34–43, −18.9 units in the second half of the season", "r"],
+  ["Away moneyline favorites", "25–18 but −1.6 units at the real prices", "r"], ["Home favorites at −200 or more", "13–4, only +1.1 units: one loss wipes out several wins", "y"],
+  ["Every over/under", "65–59, −6.4 units at the real prices", "r"], ["Sharp money against our pick", "once betting splits are saved, a pick with sharp money against it is PASS"],
 ] : CFB ? [
   ["Spread on the model alone (no sharp money)", "197–199 for every final spread pick: a coin flip"], ["SMALL BET spreads", "45% this season"],
   ["Spreads with 60%+ of the public on our side", "3–7"], ["\"Strong\" edges of 3+ points, spread or total", "both under 50%"],
@@ -6688,7 +6698,7 @@ function rulesSection() {
   // units: 1 unit a pick, at −110 (hockey: at the moneyline's real price)
   const won = c => NHL && !isNaN(c.price) ? (c.price > 0 ? c.price / 100 : 100 / -c.price) : 100 / 110;
   const st = L => { L = L || []; const w = L.filter(c => c.res === true).length, l = L.filter(c => c.res === false).length, p = L.length - w - l, u = L.reduce((s, c) => s + (c.res === true ? won(c) : c.res === false ? -1 : 0), 0);
-    return w + l + p ? `<b>${w}–${l}${p ? `–${p}` : ""}</b> <span class="${w + l && w / (w + l) >= 0.524 ? "pos" : "neg"}">${w + l ? (w / (w + l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${u >= 0 ? "pos" : "neg"}">${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} u</span>` : `<span class="dim">no finished plays yet</span>`; };
+    return w + l + p ? `${gTag(u, w + l + p)}<b>${w}–${l}${p ? `–${p}` : ""}</b> <span class="${w + l && w / (w + l) >= 0.524 ? "pos" : "neg"}">${w + l ? (w / (w + l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${u >= 0 ? "pos" : "neg"}">${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} u</span>` : `<span class="dim">no finished plays yet</span>`; };
   // Which games: "now" = in progress or kicking off within 8 days; or any week you pick (finished weeks show results)
   const now = Date.now(), soon = GAMES.filter(g => !done(g) && (g.s === "in" || (Date.parse(g.d) - now < 8 * 864e5 && Date.parse(g.d) > now - 6 * 36e5))).sort((a, b) => a.d.localeCompare(b.d));
   const weeks = [...new Set(GAMES.map(g => g.w))].filter(w => w != null).sort((a, b) => b - a);
@@ -6705,6 +6715,7 @@ function rulesSection() {
   // the weekly record: BET picks (what you'd have bet) and PASS picks (what you skipped), with the season's BET total so far
   const wl = L => { const w = L.filter(c => c.res === true).length, l = L.filter(c => c.res === false).length, p = L.length - w - l, u = L.reduce((s, c) => s + (c.res === true ? won(c) : c.res === false ? -1 : 0), 0); return { w, l, p, u }; };
   const wlTxt = (x, units) => x.w + x.l + x.p ? `<b>${x.w}–${x.l}${x.p ? `–${x.p}` : ""}</b> <span class="${x.w + x.l && x.w / (x.w + x.l) >= 0.524 ? "pos" : "neg"}">${x.w + x.l ? Math.round(x.w / (x.w + x.l) * 100) + "%" : "–"}</span>${units ? ` · <span class="${x.u >= 0 ? "pos" : "neg"}">${x.u >= 0 ? "+" : "−"}${Math.abs(x.u).toFixed(1)} u</span>` : ""}` : `<span class="dim">–</span>`;
+  const wlTag = x => gTag(x.u, x.w + x.l + x.p);
   const doneWeeks = Object.keys(byWeek).map(Number).sort((a, b) => a - b), cum = []; let acc = [];
   doneWeeks.forEach(w => { acc = acc.concat(byWeek[w].bet); cum[w] = wl(acc); });
   const weekRows = doneWeeks.slice().reverse().map(w => `<tr${String(w) === String(fdWeek) ? ` class="strongrow"` : ""}><td><button type="button" class="linkbtn" data-fdw="${w}">${weekName(w)}</button></td>
@@ -6724,7 +6735,7 @@ function rulesSection() {
   const weekSel = `<label class="fdweek"><span class="label">Week</span><select id="fdWeek" aria-label="Week for the final decisions"><option value="now"${fdWeek === "now" ? " selected" : ""}>Now · next 8 days</option>${weeks.map(w => `<option value="${w}"${String(w) === String(fdWeek) ? " selected" : ""}>${weekName(w)}${byWeek[w] ? "" : GAMES.some(g => g.w === w && !done(g)) ? " · upcoming" : ""}</option>`).join("")}</select></label>`;
   const scope = fdWeek === "now" ? `in progress or ${NHL ? "starting" : "kicking off"} within 8 days` : weekName(+fdWeek);
   box.innerHTML = `
-    <div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
+    ${GT_LEGEND}<div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
       ${RULES.map(R => `<tr><td><b>${R.name}</b></td><td class="dim">${what(R)}</td><td class="wrap">${R.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${st(rec[R.id])}</td></tr>`).join("")}
       ${RULES.length ? "" : `<tr><td colspan="4" class="dim wrap">No rules yet. They're built from this league's own records once enough games are graded with saved betting splits (see the Summary tab); until then every pick is PASS.</td></tr>`}<tr class="srtotal"><td><b>All rule plays</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(all)}</td></tr></table></div>
     <details class="fold" id="foldFd"${FOLD.foldFd ? " open" : ""}><summary id="fdHead">Final decision · every game <span class="dim">· ${nBet} BET of ${nPick} picks · tap to show</span></summary>
@@ -6740,9 +6751,9 @@ function rulesSection() {
     <p class="sub">Every finished pick graded: BET = the picks that passed My rules (what you'd have bet), PASS = the picks you skipped, to check the rules are skipping the right ones. Tap a week to show its games above.</p>
     <div class="avgwrap"><table class="ptable" id="fdWeeks"><tr><th>Week</th><th class="g-start">BET record</th><th>BET picks</th><th class="g-start">PASS picks (skipped)</th><th class="g-start">BET season so far</th>${NHL ? `<th class="g-start">Moneyline (every pick)</th><th>Puck line (every pick)</th><th>Total (every pick)</th>` : ""}</tr>
       ${weekRows || `<tr><td colspan="5" class="dim">No finished games yet.</td></tr>`}
-      ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTxt(wl(all), true)}</td><td>${all.length}</td><td class="g-start">${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
+      ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTag(wl(all))}${wlTxt(wl(all), true)}</td><td>${all.length}</td><td class="g-start">${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].pass)))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
     <h3>Skip these</h3>
-    <ul class="dmlist">${RULE_SKIP.map(([a, b]) => `<li><b>${a}</b> <span class="dim">· ${b}</span></li>`).join("")}</ul>
+    <ul class="dmlist">${RULE_SKIP.map(([a, b, k]) => `<li>${gTagK(k)}<b>${a}</b> <span class="dim">· ${b}</span></li>`).join("")}</ul>
     <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Only four weeks of games so far, and no betting splits saved yet. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick's real moneyline price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p></details>`;
   // the column dropdowns (Sharp money, Bets / money on pick, Result), the same as the Picks tab's tables
   queueMicrotask(applySharpFilter);
@@ -6853,12 +6864,12 @@ function oneDecisionSection() {
   const weekSel = `<label class="fdweek"><span class="label">Week</span><select id="odWeek" aria-label="Week for the one decision table"><option value="now"${fdWeek === "now" ? " selected" : ""}>Now · next 8 days</option>${weeks.map(w => `<option value="${w}"${String(w) === String(fdWeek) ? " selected" : ""}>${weekName(w)}</option>`).join("")}</select></label>`;
   box.innerHTML = `
     <div class="odrec">
-      <div><span class="dim">★ TOP BET · rating edge 0.5+, puck line</span><span>${wlTxt(wl(allBets))}</span></div>
-      <div><span class="dim">Grade A · + xG matchup</span><span>${wlTxt(wl(allBets.filter(c => oneVerdict(c).grade === "A")))}</span></div>
-      <div><span class="dim">Grade B+ · rating only</span><span>${wlTxt(wl(allBets.filter(c => oneVerdict(c).grade === "B+")))}</span></div>
-      <div><span class="dim">PASS (skipped)</span><span>${wlTxt(wl(R.PASS))}</span></div>
+      <div><span class="dim">★ TOP BET · rating edge 0.5+, puck line</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets))}</span></div>
+      <div><span class="dim">Grade A · + xG matchup</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets.filter(c => oneVerdict(c).grade === "A")))}</span></div>
+      <div><span class="dim">Grade B+ · rating only</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets.filter(c => oneVerdict(c).grade === "B+")))}</span></div>
+      <div><span class="dim">PASS (skipped)</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(R.PASS))}</span></div>
     </div>
-    <details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge 0.5+ rule (46–24, +36.5 units on the puck line through Dec 16 with home picks with our goalie better left out; profitable in every period tested). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge 0.5+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie: 33–16, +28.8 units through Dec 16, against 32–28, +6.6 units when our goalie is better, because the price is better. It uses the projected starters before a game, so check the goalies. Both grades have made money; A was stronger early, but over the last 5 weeks (Nov 12 to Dec 16) they were about even (A 17–12, +5.5 units; B+ 11–8, +5.3 units), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated 0.5+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
+    ${GT_LEGEND}<details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge 0.5+ rule (46–24, +36.5 units on the puck line through Dec 16 with home picks with our goalie better left out; profitable in every period tested). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge 0.5+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie: 33–16, +28.8 units through Dec 16, against 32–28, +6.6 units when our goalie is better, because the price is better. It uses the projected starters before a game, so check the goalies. Both grades have made money; A was stronger early, but over the last 5 weeks (Nov 12 to Dec 16) they were about even (A 17–12, +5.5 units; B+ 11–8, +5.3 units), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated 0.5+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
     ${dayBar}
     <div class="sorter" id="odFilt">${weekSel}<span class="label">Show</span><button type="button" data-od="bets" aria-pressed="${odFilt === "bets"}">Bets only <span class="dim">${nB}</span></button><button type="button" data-od="all" aria-pressed="${odFilt === "all"}">Every pick <span class="dim">${rows.length}</span></button>${resSel}${nT ? `<span class="dim">${nT} TOP BET${nT === 1 ? "" : "S"}</span>` : ""}</div>
     ${top10}
@@ -7655,16 +7666,17 @@ function emSection(g, C, K) {
     <p class="dim">Thresholds (Standard / High): margin and total 0.40 / 0.70 goals, team total 0.30 / 0.50, no-vig edges 4 / 7 pp. Model = the independent (raw) projection. Regulation, 1st-period and team-total prices aren't collected, so those screens are left out or shown without EV. A screen only counts with a positive EV at the available price.</p>
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Probability (§9–10)</th><th>Model</th><th>No-vig market</th></tr>${E.prob.map(([k, m, n]) => `<tr><td>${k}</td><td>${pc1(m)}</td><td>${n == null ? "–" : pc1(n)}</td></tr>`).join("")}</table></div>
     <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
-  const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet";
+  const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet",
+    wt = k => { const a = (WS[k] || {}).test, b = (WS[k] || {}).new, n = x => x ? x.w + x.l + (x.p || 0) : 0; return gTag((a ? a.u : 0) + (b ? b.u : 0), n(a) + n(b)); };
   const watch = `<details class="ndsec"><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
     ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">No watch idea applies to this game.</li>`) +
       (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
-    <li><b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
-    <li><b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
-    <li><b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
-    <li><b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
-    <li><b>Both goalies weak → over</b> (added Dec 17; check the starters are confirmed): tested games ${wr("weakg", "test")} · new games since Dec 3 ${wr("weakg", "new")}</li>
-    <li><b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
+    <li>${wt("b2b")}<b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
+    <li>${wt("gap")}<b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
+    <li>${wt("price")}<b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
+    <li>${wt("hi")}<b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
+    <li>${wt("weakg")}<b>Both goalies weak → over</b> (added Dec 17; check the starters are confirmed): tested games ${wr("weakg", "test")} · new games since Dec 3 ${wr("weakg", "new")}</li>
+    <li>${wt("recent")}<b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
