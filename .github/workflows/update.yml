@@ -1,11 +1,12 @@
 name: Update NHL Scoreboard
 
-# Runs the same updater as "Update NHL Scoreboard.bat" in the cloud, then publishes the
-# site to the Cloudflare worker nhl-picks. History files live on the "data" branch
-# (one commit, replaced each run), like College Football. Your PC doesn't need to be on.
+# Runs by itself in the cloud (your PC can be off). One run stays on for about 5.5 hours and checks
+# every 30 minutes (:00 and :30). It updates and publishes when an NHL game starts within 2 hours or
+# is being played, and at least once every 6 hours otherwise (to grade finished games). When it ends
+# it starts the next run itself. The 6-hour schedule below only restarts the chain if it ever stops.
 on:
   schedule:
-    - cron: '41 */6 * * *'          # backup only: the nhl-picks worker starts a run every hour
+    - cron: '23 */6 * * *'
   workflow_dispatch:
 
 concurrency:
@@ -15,9 +16,10 @@ concurrency:
 jobs:
   update:
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 350
     permissions:
       contents: write
+      actions: write
     steps:
       - uses: actions/checkout@v4
 
@@ -33,19 +35,51 @@ jobs:
         with:
           node-version: 22
 
-      - name: Run the update
-        shell: pwsh
-        run: |
-          ./update-nhl.ps1 *>&1 | Tee-Object last-update.log
-          if (-not (Test-Path 'NHL Scoreboard Mobile.html')) { throw 'The page was not built.' }
-
-      - name: Publish the site
+      - name: Update every 30 minutes around game time
         shell: pwsh
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: ./online/publish.ps1
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $start = Get-Date
+          $lastRun = [datetime]::MinValue
+          function GameSoon {
+            if (-not (Test-Path 'nhl-data.json')) { return $true }
+            $now = (Get-Date).ToUniversalTime()
+            $d = Get-Content 'nhl-data.json' -Raw | ConvertFrom-Json
+            foreach ($g in $d.games) {
+              if ($g.s -eq 'post' -or -not $g.d) { continue }
+              $m = (([datetime]$g.d).ToUniversalTime() - $now).TotalMinutes
+              if ($m -le 120 -and $m -ge -300) { return $true }   # 2 h before puck drop until the game ends
+            }
+            return $false
+          }
+          while (((Get-Date) - $start).TotalMinutes -lt 320) {
+            $soon = $false; try { $soon = GameSoon } catch { $soon = $true }
+            if ($soon -or ((Get-Date) - $lastRun).TotalHours -ge 6) {
+              "=== $((Get-Date).ToUniversalTime().ToString('u'))  update ($(if ($soon) { 'game within 2 hours' } else { '6-hour refresh' }))"
+              try {
+                & ./update-nhl.ps1 *>&1 | Tee-Object last-update.log
+                if (Test-Path 'NHL Scoreboard Mobile.html') { & ./online/publish.ps1 } else { 'The page was not built.' }
+              } catch { "Update or publish failed: $($_.Exception.Message)" }
+              try { & ./online/save-data.ps1 } catch { "Saving data failed: $($_.Exception.Message)" }
+              $lastRun = Get-Date
+            } else { "=== $((Get-Date).ToUniversalTime().ToString('u'))  no game within 2 hours, waiting" }
+            $n = Get-Date; $wait = (30 - ($n.Minute % 30)) * 60 - $n.Second
+            if (((Get-Date) - $start).TotalMinutes + $wait / 60 -ge 320) { break }
+            Start-Sleep -Seconds $wait
+          }
 
-      - name: Save data
-        if: ${{ always() }}
+      - name: Start the next run
+        if: ${{ !cancelled() }}
         shell: pwsh
-        run: ./online/save-data.ps1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $waiting = 0
+          foreach ($s in 'queued', 'pending', 'waiting') {
+            $waiting += [int](gh api "repos/${{ github.repository }}/actions/workflows/update.yml/runs?status=$s" --jq '.total_count')
+          }
+          if ($waiting -gt 0) { 'A run is already waiting, so not starting another.'; exit 0 }
+          gh api -X POST "repos/${{ github.repository }}/actions/workflows/update.yml/dispatches" -f ref=main
+          'Started the next run.'
