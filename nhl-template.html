@@ -6592,9 +6592,9 @@ const RULES = BB ? [] : NHL ? [
 // Dec 19: color tag on each bet group's record (by units per bet): green = the winning groups (+10% or better a bet),
 // yellow = the middle, about even (−3% to +10%), red = the losing groups (worse than −3%). Fewer than 10 bets: no tag.
 const GT_TXT = { g: "Winning", y: "Middle", r: "Losing" }, GT_WHY = { g: "green: +10% or better a bet", y: "yellow: between −3% and +10% a bet", r: "red: worse than −3% a bet" };
-const gTagOf = (u, n) => !n || n < 10 || isNaN(u) ? "" : u / n >= 0.10 ? "g" : u / n >= -0.03 ? "y" : "r";
+const gTagOf = (u, n, gMin = 0.10) => !n || n < 10 || isNaN(u) ? "" : u / n >= gMin ? "g" : u / n >= -0.03 ? "y" : "r";
 const gTagK = k => k ? `<span class="gtag gtag-${k}" title="${GT_WHY[k]}">${GT_TXT[k]}</span>` : "";
-const gTag = (u, n) => gTagK(gTagOf(u, n));
+const gTag = (u, n, gMin) => gTagK(gTagOf(u, n, gMin));
 const GT_LEGEND = `<p class="dim gtaglegend"><span class="gtag gtag-g">Winning</span>+10% or better a bet · <span class="gtag gtag-y">Middle</span>about even, −3% to +10% · <span class="gtag gtag-r">Losing</span>worse than −3% a bet (groups with fewer than 10 bets get no tag)</p>`;
 const RULE_SKIP = BB ? [] : NHL ? [
   ["Home puck line picks with our goalie better (removed from the Rating edge rule Dec 17)", "19–20, −1.0 units through Dec 16; 8–12, −4.4 units in the last 5 weeks. The odds already price in the goalie", "y"],
@@ -7667,7 +7667,7 @@ function emSection(g, C, K) {
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th>Probability (§9–10)</th><th>Model</th><th>No-vig market</th></tr>${E.prob.map(([k, m, n]) => `<tr><td>${k}</td><td>${pc1(m)}</td><td>${n == null ? "–" : pc1(n)}</td></tr>`).join("")}</table></div>
     <p class="dim">Full-game win = regulation win + regulation tie × chance of winning OT/SO (${H} ${pc1(fc.D.ot)}). Model probabilities include empty-net goals and the tie-rate correction. On a whole-number total the model gives the push its own chance; the market's no-vig over / under leaves pushes out.</p></details>`;
   const W = emWatchOf(g, C), WS = emWatchSeason(), wr = (k, per) => WS[k] && WS[k][per] ? lcRec(WS[k][per]) : "none yet",
-    wt = k => { const a = (WS[k] || {}).test, b = (WS[k] || {}).new, n = x => x ? x.w + x.l + (x.p || 0) : 0; return gTag((a ? a.u : 0) + (b ? b.u : 0), n(a) + n(b)); };
+    wt = k => { const a = (WS[k] || {}).test, b = (WS[k] || {}).new, n = x => x ? x.w + x.l + (x.p || 0) : 0; return gTag((a ? a.u : 0) + (b ? b.u : 0), n(a) + n(b), 0.02); };
   const watch = `<details class="ndsec"><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
     ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">No watch idea applies to this game.</li>`) +
       (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
@@ -7677,6 +7677,7 @@ function emSection(g, C, K) {
     <li>${wt("hi")}<b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
     <li>${wt("weakg")}<b>Both goalies weak → over</b> (added Dec 17; check the starters are confirmed): tested games ${wr("weakg", "test")} · new games since Dec 3 ${wr("weakg", "new")}</li>
     <li>${wt("recent")}<b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
+    <li class="dim">Tags here use tested + new games together. Totals have their own cutoff: <span class="gtag gtag-g">Winning</span>+2% or better a bet · <span class="gtag gtag-y">Middle</span>−3% to +2% · <span class="gtag gtag-r">Losing</span>worse than −3%.</li>
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
     <p class="dim">Watch only, not bet rules: both made money in each half of the games through Nov 24, but on small samples. The "new games" record is the real test; trust them only if it keeps winning.</p></details>`;
   const gk = v => v === true ? `<span class="pos">✓ pass</span>` : v === false ? `<span class="neg">✗</span>` : `<span class="dim">◐ partial</span>`;
