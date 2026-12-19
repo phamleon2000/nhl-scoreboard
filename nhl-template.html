@@ -6697,6 +6697,22 @@ function fdTotals() {
   box.innerHTML = rows.length ? `<span class="label">Total of what's shown</span><span><b>${A.n}</b> pick${A.n === 1 ? "" : "s"}: ${txt(A)}</span>${betOnly ? "" : `<span>BET ${txt(B)}</span><span>PASS ${txt(P)}</span>`}`
     : `<span class="label">Total of what's shown</span><span class="dim">no picks shown</span>`;
 }
+// Dec 19 (user "add money line on other table"): the same puck line rule picks, bet on the team's MONEYLINE instead,
+// graded at the saved moneyline price. Records and color tags are worked out from finished games each time the page builds.
+function mlOf(c) { try { const C = NFW.card(c.g), side = c.home ? 1 : 0, m = C && C.cands.find(x => x.mk === "ml" && x.side === side); return m && !isNaN(+m.price) ? m : null; } catch { return null; } }
+function mlRulesTable(rec, all, games) {
+  const st = L => { let w = 0, l = 0, u = 0; (L || []).forEach(c => { const m = mlOf(c); if (!m || !done(c.g)) return; const p = +m.price, win = NFW.settle(c.g, m);
+      if (win) { w++; u += p > 0 ? p / 100 : 100 / -p; } else { l++; u -= 1; } });
+    const n = w + l; return n ? `${gTag(u, n)}<b>${w}–${l}</b> <span class="${u >= 0 ? "pos" : "neg"}">${(w / n * 100).toFixed(1)}%</span> · <span class="${u >= 0 ? "pos" : "neg"}">${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} u</span>` : `<span class="dim">no finished plays yet</span>`; };
+  const Rs = RULES.filter(R => R.kind === "pl"), plAll = all.filter(c => c.kind === "pl");
+  const now = games.filter(({ g }) => !done(g)).flatMap(({ g, C }) => C.filter(y => y.F.bet && y.c.kind === "pl").map(y => ({ g, c: y.c, m: mlOf(y.c) })));
+  return `<h3>Moneyline · same picks <span class="dim">(Dec 19)</span></h3>
+    <div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Same checks as</th><th class="g-start">Season record (moneyline)</th></tr>
+    ${Rs.map(R => `<tr><td><b>${R.name.replace(/ ?\(puck line\)/, "")}</b></td><td class="dim">Full game moneyline</td><td class="wrap dim">the puck line rule above</td><td class="g-start">${st(rec[R.id])}</td></tr>`).join("")}
+    <tr class="srtotal"><td><b>All rule plays</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(plAll)}</td></tr></table></div>
+    <p class="sub">${now.length ? `<b>Now:</b> ` + now.map(({ g, c, m }) => `<b>${c.home ? g.h : g.a} ML ${m ? fmtOdds(+m.price) : "(no price)"}</b> <span class="dim">(${g.a} @ ${g.h} · ${kickText(g)})</span>`).join(" · ") : `<span class="dim">No rule pick in the games shown right now.</span>`}</p>
+    <p class="dim">The puck line stays the main bet; this shows how the moneyline on the same team would have done, at its saved price. Favorites win more often on the moneyline but pay less.</p>`;
+}
 function rulesSection() {
   const box = $("ruleBox"); if (!box) return;
   if (!RULES.length && !BB) { box.closest("section").hidden = true; return; }
@@ -6750,6 +6766,7 @@ function rulesSection() {
     ${GT_LEGEND}<div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
       ${RULES.map(R => `<tr><td><b>${R.name}</b></td><td class="dim">${what(R)}</td><td class="wrap">${R.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${st(rec[R.id])}</td></tr>`).join("")}
       ${RULES.length ? "" : `<tr><td colspan="4" class="dim wrap">No rules yet. They're built from this league's own records once enough games are graded with saved betting splits (see the Summary tab); until then every pick is PASS.</td></tr>`}<tr class="srtotal"><td><b>All rule plays</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(all)}</td></tr></table></div>
+    ${NHL && NFW ? (() => { try { return mlRulesTable(rec, all, games); } catch (e) { return `<p class="dim">Moneyline table unavailable: ${e.message}</p>`; } })() : ""}
     ${NHL && NFW ? (() => { try { return totRulesTable(games.map(x => x.g)); } catch (e) { return `<p class="dim">Totals rules unavailable: ${e.message}</p>`; } })() : ""}
     <details class="fold" id="foldFd"${FOLD.foldFd ? " open" : ""}><summary id="fdHead">Final decision · every game <span class="dim">· ${nBet} BET of ${nPick} picks · tap to show</span></summary>
     <p class="sub">${nPick ? `<b>${nBet} BET</b> · ${nPick - nBet} PASS across ${games.length} game${games.length === 1 ? "" : "s"}` : `No lines yet for the ${games.length} game${games.length === 1 ? "" : "s"}`} (${scope})${selBet.length || selPass.length ? `. Finished: BET ${wlTxt(wl(selBet), true)} · PASS picks ${wlTxt(wl(selPass), true)}` : ""}. BET = the pick passes one of My rules; every other pick is PASS, with what it missed${near.length ? `. ${near.length} pick${near.length === 1 ? " is" : "s are"} one check short` : ""}.${NHL ? "" : " 2nd-half picks join at halftime."}</p>
