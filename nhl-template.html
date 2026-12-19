@@ -635,6 +635,7 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
 .gl-flag.gl-NEWS { border: 2px dashed #d97706; background: color-mix(in srgb, #d97706 8%, var(--surface)); }
 .gl-wc { color: #2563eb; }
 .gl-flag.gl-W { border: 2px solid #2563eb; background: color-mix(in srgb, #2563eb 9%, var(--surface)); }
+.wktable td { white-space: normal; vertical-align: top; } .wktable .wkwhy { font-size: .8rem; max-width: 46ch; }
 .dec-WATCH { background: #2563eb; color: #fff; border-color: #2563eb; }
 .gl-flag .gl-pick { font-size: 1.05rem; }
 .game.gl-hasTOP { border: 2px solid #b45309; box-shadow: 0 0 0 3px color-mix(in srgb, #b45309 15%, transparent); }
@@ -767,6 +768,11 @@ details.fold[open] > summary { margin-bottom: 8px; }
 
   <!-- FINAL DECISION: My rules, every game's final decision (BET / PASS) and the week-by-week record -->
   <div class="tabpane" data-tab="final" hidden>
+    <section id="wkSec" hidden>
+      <h2>This week's picks</h2>
+      <p class="sub">Every bet this week from My rules (puck line) and the totals rules, with results so far. Updates after each game.</p>
+      <div id="wkBox"></div>
+    </section>
     <section id="oneSec" hidden>
       <h2>One decision</h2>
       <p class="sub">Everything on one row: My rules, the Checklist (rating and goalie checks from the Deep matchup), the starting goalies, sharp money and money vs bets, with one verdict per pick.</p>
@@ -6713,7 +6719,34 @@ function mlRulesTable(rec, all, games) {
     <p class="sub">${now.length ? `<b>Now:</b> ` + now.map(({ g, c, m }) => `<b>${c.home ? g.h : g.a} ML ${m ? fmtOdds(+m.price) : "(no price)"}</b> <span class="dim">(${g.a} @ ${g.h} · ${kickText(g)})</span>`).join(" · ") : `<span class="dim">No rule pick in the games shown right now.</span>`}</p>
     <p class="dim">The puck line stays the main bet; this shows how the moneyline on the same team would have done, at its saved price. Favorites win more often on the moneyline but pay less.</p>`;
 }
+// Dec 19 (user "pick list week on top in bet tab"): this week's rule bets (puck line rules + totals rules) at the top of
+// the Final decision tab, with results, the week's record and units, and last week's record for comparison
+function weekPicksSection() {
+  const sec = $("wkSec"), box = $("wkBox"); if (!sec || !box) return;
+  if (!NHL || !NFW) { sec.hidden = true; return; }
+  const now = Date.now(), past = GAMES.filter(g => Date.parse(g.d) <= now), cur = past.length ? past.reduce((a, b) => (a.d > b.d ? a : b)).w : (GAMES[0] || {}).w;
+  const rowsOf = w => { const out = [];
+    GAMES.filter(g => g.w === w).sort((a, b) => a.d.localeCompare(b.d)).forEach(g => {
+      try { ruleCands(g).forEach(c => { if (c.kind !== "pl") return; const H = ruleHits(c); if (!H.length) return; let V = null; try { V = oneVerdict(c); } catch {}
+        out.push({ g, type: "Puck line", pick: c.pick.replace(/ [+−-]\d+$/, ""), price: c.price, grade: V && V.grade, why: H.map(R => R.name.replace(/ ?\(puck line\)/, "")).join(" · "),
+          res: c.res, u: c.res === true ? emPay(c.price) : c.res === false ? -1 : 0, warn: !done(g) && V && V.notes.length ? V.notes[0] : "" }); }); } catch {}
+      try { const C = NFW.card(g), W = C && emWatchOf(g, C), H = totRulesOf(W); if (H.length) { const pr = W.P.tot.p[0], t = +g.hs + +g.as, res = done(g) ? (t === W.L ? null : t > W.L) : undefined;
+        out.push({ g, type: "Total", pick: `Over ${W.L}`, price: pr, grade: "", why: H.map(T => T.name).join(" · "), res, u: res === true ? emPay(pr) : res === false ? -1 : 0, warn: !done(g) ? totGoalieWarn(g) : "" }); } } catch {}
+    });
+    return out; };
+  const sum = L => { const w = L.filter(r => r.res === true).length, l = L.filter(r => r.res === false).length, p = L.filter(r => r.res === null).length, o = L.filter(r => r.res === undefined).length, u = L.reduce((s, r) => s + r.u, 0);
+    return `${w + l + p ? `${gTag(u, w + l + p)}<b>${w}–${l}${p ? `–${p}` : ""}</b> · <span class="${u >= 0 ? "pos" : "neg"}">${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} u</span>` : `<span class="dim">no results yet</span>`}${o ? ` <span class="dim">· ${o} to play</span>` : ""}`; };
+  const rows = rowsOf(cur), prev = cur > 1 ? rowsOf(cur - 1) : [];
+  const resCell = r => r.res === undefined ? (r.g.s === "in" ? `<span class="neg">live</span>` : `<span class="dim">–</span>`) : r.res === null ? `<span class="verdict">push</span>` : `<span class="verdict ${r.res ? "hit" : "miss"}">${r.res ? "✓ won" : "✗ lost"}</span>`;
+  const when = g => done(g) ? `final · ${g.a} ${g.as}–${g.hs} ${g.h}` : g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
+  sec.hidden = false;
+  box.innerHTML = `<p class="sub"><b>${weekName(cur)}</b>: ${rows.length} bet${rows.length === 1 ? "" : "s"} · ${sum(rows)}${prev.length ? ` <span class="dim">· ${weekName(cur - 1)}:</span> ${sum(prev)}` : ""}</p>
+    <div class="avgwrap"><table class="ptable wktable"><tr><th>Game</th><th>Pick</th><th>Result</th></tr>
+    ${rows.length ? rows.map(r => `<tr class="${r.res === undefined ? "strongrow" : ""}"><td><b>${r.g.a}</b> @ <b>${r.g.h}</b><div class="dim">${when(r.g)}</div></td><td><span class="dec dec-BET">BET${r.grade ? ` · ${r.grade}` : ""}</span> <b>${r.pick}</b> ${isNaN(r.price) ? "" : fmtOdds(r.price)} <span class="dim">· ${r.type}</span><div class="dim wkwhy">${r.why}</div>${r.warn ? `<div class="neg wkwhy">⚠ ${r.warn}</div>` : ""}</td><td>${resCell(r)}</td></tr>`).join("")
+      : `<tr><td colspan="3" class="dim">No rule bets yet this week.</td></tr>`}</table></div>`;
+}
 function rulesSection() {
+  try { weekPicksSection(); } catch (e) { const b = $("wkBox"); if (b) { $("wkSec").hidden = false; b.innerHTML = `<p class="dim">This week's picks could not be built: ${e.message}</p>`; } }
   const box = $("ruleBox"); if (!box) return;
   if (!RULES.length && !BB) { box.closest("section").hidden = true; return; }
   $("ruleTitle").textContent = NBA ? "My rules · NBA" : CBB ? "My rules · College basketball" : NHL ? "My rules · NHL" : CFB ? "My rules · College football" : "My rules · NFL";
