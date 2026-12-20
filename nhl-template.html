@@ -635,6 +635,9 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
 .gl-flag.gl-NEWS { border: 2px dashed #d97706; background: color-mix(in srgb, #d97706 8%, var(--surface)); }
 .gl-wc { color: #2563eb; }
 .gl-flag.gl-W { border: 2px solid #2563eb; background: color-mix(in srgb, #2563eb 9%, var(--surface)); }
+.lu { margin: 6px 0; font-size: .88rem; } .lu > summary { cursor: pointer; } .lu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 6px; }
+.lu-team { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; } .lu-lines { list-style: none; margin: 4px 0; padding: 0; } .lu-lines li { margin: 1px 0; }
+.lu-st { font-size: .7rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; } .lu-ok { background: #1e6b3a; color: #fff; } .lu-proj { background: color-mix(in srgb, #d97706 18%, var(--surface)); color: #b45309; }
 .wktable td { white-space: normal; vertical-align: top; } .wktable .wkwhy { font-size: .8rem; max-width: 46ch; }
 .dec-WATCH { background: #2563eb; color: #fff; border-color: #2563eb; }
 .gl-flag .gl-pick { font-size: 1.05rem; }
@@ -7217,6 +7220,7 @@ document.addEventListener("change", e => { const s = e.target.closest && e.targe
       ${teamRow(g.a, g.as, fin, fin && as < hs, g.n ? null : "away")}
       ${teamRow(g.h, g.hs, fin, fin && hs < as, g.n ? null : "home")}
       ${gf}
+      ${(() => { try { return lineupBox(g); } catch { return ""; } })()}
       <div class="cswrap" data-g="${g.id}">${cardScores(g)}</div>
       ${cardOdds(g)}
       ${cardPick(g)}
@@ -8082,6 +8086,30 @@ function glanceOf(g) {
 const glTag = V => V.F.H.some(R => R.id === "hRateG") ? `<span class="gl-tag">+ their goalie better</span>` : "";
 const glWatchTxt = W => { const by = {}; W.out.forEach(w => (by[w.side] = by[w.side] || []).push(w.name.replace(/ (over|→ over)$/i, ""))); return Object.entries(by).map(([s, n]) => `<b>${s} ${W.L}</b> <span class="dim">(${n.join(", ")})</span>`).join(" · "); };
 // one flag block for a game card on the Games tab
+// Dec 20 (user "show players confirm or not and line up game"): each upcoming game's lineups from DailyFaceoff, with the
+// starting goalies' status. A lineup counts as confirmed when DailyFaceoff updated it within 10 hours of puck drop
+// (morning skate or warmups); older lines are the last known (projected) lines.
+const luShort = n => { const p = String(n || "").split(" "); return p.length > 1 ? `${p[0][0]}. ${p.slice(1).join(" ")}` : n; };
+function luStatus(g, L) { if (!L || !L.up) return { ok: false, txt: "no lineup yet" };
+  const up = Date.parse(L.up), ok = !isNaN(up) && Date.parse(g.d) - up <= 10 * 36e5;
+  const when = isNaN(up) ? "" : new Date(up).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+  return { ok, txt: ok ? `✓ confirmed · ${when}` : `projected · last update ${when}` }; }
+function lineupBox(g) {
+  if (!NHL || done(g) || !g.lu) return "";
+  const pg = g.pg || {}, gs = s => { const p = pg[s]; if (!p || !p[1]) return `<span class="dim">goalie not announced</span>`;
+    const st = p[2] || "Projected"; return `🥅 <b>${p[1]}</b> <span class="${st === "Confirmed" ? "pos" : st === "Likely" ? "" : "neg"}">${st === "Confirmed" ? "✓ Confirmed" : st}</span>`; };
+  const team = s => { const t = s === "a" ? g.a : g.h, L = g.lu[s], S = luStatus(g, L);
+    if (!L) return `<div class="lu-team"><b>${t}</b> <span class="dim">no lineup yet</span><div>${gs(s)}</div></div>`;
+    const line = a => a.filter(Boolean).map(luShort).join(" – ");
+    return `<div class="lu-team"><div><b>${t}</b> <span class="lu-st ${S.ok ? "lu-ok" : "lu-proj"}">${S.ok ? "LINEUP ✓" : "LINEUP ?"}</span> <span class="dim">${S.txt}${L.src ? ` · ${L.src}` : ""}</span></div>
+      <div>${gs(s)}${(() => { const last = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(" ").pop(), st = pg[s] && pg[s][1], b = (L.g || []).find(n => last(n) !== last(st)); return b ? ` <span class="dim">· backup ${luShort(b)}</span>` : ""; })()}</div>
+      <ol class="lu-lines">${(L.f || []).map((a, i) => a.length ? `<li><span class="dim">F${i + 1}</span> ${line(a)}</li>` : "").join("")}${(L.d || []).map((a, i) => a.length ? `<li><span class="dim">D${i + 1}</span> ${line(a)}</li>` : "").join("")}${L.pp && L.pp.length ? `<li><span class="dim">PP1</span> ${line(L.pp)}</li>` : ""}</ol>
+      ${L.gtd && L.gtd.length ? `<div class="neg">⚠ game-time decision: ${L.gtd.map(luShort).join(", ")}</div>` : ""}
+      ${L.out && L.out.length ? `<div class="dim">Out: ${L.out.map(o => `${luShort(o[0])}${o[1] ? ` (${String(o[1]).toUpperCase()})` : ""}`).join(", ")}</div>` : ""}</div>`; };
+  const sa = luStatus(g, g.lu.a), sh = luStatus(g, g.lu.h), gst = s => (pg[s] && pg[s][2]) || "not announced";
+  return `<details class="lu"><summary><b>Lineups</b> <span class="lu-st ${sa.ok ? "lu-ok" : "lu-proj"}">${g.a} ${sa.ok ? "✓" : "?"}</span> <span class="lu-st ${sh.ok ? "lu-ok" : "lu-proj"}">${g.h} ${sh.ok ? "✓" : "?"}</span> <span class="dim">· goalies ${gst("a")} / ${gst("h")} · tap to show</span></summary>
+    <div class="lu-grid">${team("a")}${team("h")}</div><p class="dim" style="font-size:.8rem">From DailyFaceoff. ✓ = lines updated within 10 hours of puck drop (morning skate or warmups); ? = last known lines.</p></details>`;
+}
 function glanceCard(g) {
   const o = glanceOf(g); let h = "";
   o.bets.forEach(({ c, V }) => { const t = OD_TIER[V.tier];

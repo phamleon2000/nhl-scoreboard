@@ -112,6 +112,25 @@ function Add-NhlStats($games, $teams) {
       $inj[$k] = @($t.injuries | ForEach-Object { , @((& $findId $k $_.athlete.displayName), "$($_.athlete.displayName)", "$($_.status)") }) }
     foreach ($g in $games) { if ($g.s -ne 'pre' -or ([datetime]$g.d).ToUniversalTime() -gt $now.AddDays(8)) { continue }
       $g | Add-Member -NotePropertyName ninj -NotePropertyValue ([ordered]@{ a = @($inj[$g.a]); h = @($inj[$g.h]) }) -Force; $injN++ } } catch { "Injuries skipped: $($_.Exception.Message)" }
-  "NHL stats: $(@($games | Where-Object x).Count) games with stats, $pgN with probable goalies, $injN with injury lists, $($players.Count) players"
+  # Lineups (Dec 20, user "show players confirm or not and line up game"): DailyFaceoff line combinations for teams
+  # playing in the next 36 hours: forward lines, D pairs, goalies, 1st power play, out / injured, game-time decisions,
+  # and when and by whom the lines were last updated (game-day updates come from morning skate or warmups)
+  $luN = 0
+  try { $soonG = @($games | Where-Object { $_.s -eq 'pre' -and ([datetime]$_.d).ToUniversalTime() -lt $now.AddHours(36) -and ([datetime]$_.d).ToUniversalTime() -gt $now.AddHours(-6) })
+    $need = @($soonG | ForEach-Object { $_.a; $_.h } | Select-Object -Unique)
+    $slug = @{}; $lus = @{}
+    $getLu = { param($s) $html = (Invoke-WebRequest "https://www.dailyfaceoff.com/teams/$s/line-combinations" -UseBasicParsing -TimeoutSec 30 -UserAgent 'Mozilla/5.0').Content
+      $m = [regex]::Match($html, '<script id="__NEXT_DATA__"[^>]*>(.*?)</script>', 'Singleline'); if (-not $m.Success) { return $null }; ($m.Groups[1].Value | ConvertFrom-Json -Depth 50).props.pageProps }
+    if ($need.Count) { $first = & $getLu 'vancouver-canucks'
+      foreach ($k in $teams.Keys) { $nick = "$($teams[$k][1])"; $t = $first.nhlTeams | Where-Object { "$($_.name)" -like "* $nick" } | Select-Object -First 1; if ($t) { $slug[$k] = $t.slug } }
+      foreach ($k in $need) { if (-not $slug[$k]) { continue }
+        try { $pp = if ($slug[$k] -eq 'vancouver-canucks') { $first } else { & $getLu $slug[$k] }; $c = $pp.combinations; if (-not $c) { continue }
+          $grp = { param($id) @($c.players | Where-Object { $_.groupIdentifier -eq $id } | ForEach-Object { "$($_.name)" }) }
+          $lus[$k] = [ordered]@{ up = "$($c.updatedAt)"; src = "$($c.sourceName)"
+            f = @(foreach ($i in 1..4) { , @(& $grp "f$i") }); d = @(foreach ($i in 1..3) { , @(& $grp "d$i") }); g = @(& $grp 'g'); pp = @(& $grp 'pp1')
+            out = @($c.players | Where-Object { $_.groupIdentifier -eq 'ir' -or $_.injuryStatus } | ForEach-Object { , @("$($_.name)", "$($_.injuryStatus)") })
+            gtd = @($c.players | Where-Object { $_.gameTimeDecision } | ForEach-Object { "$($_.name)" }) } } catch { "Lineup skipped for ${k}: $($_.Exception.Message)" } } }
+    foreach ($g in $soonG) { if ($lus[$g.a] -or $lus[$g.h]) { $g | Add-Member -NotePropertyName lu -NotePropertyValue ([ordered]@{ a = $lus[$g.a]; h = $lus[$g.h]; at = $now.ToString('o') }) -Force; $luN++ } } } catch { "Lineups skipped: $($_.Exception.Message)" }
+  "NHL stats: $(@($games | Where-Object x).Count) games with stats, $pgN with probable goalies, $injN with injury lists, $luN with lineups, $($players.Count) players"
   return @{ players = $players; goalies = $goalies }
 }
