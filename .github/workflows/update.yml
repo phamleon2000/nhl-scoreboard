@@ -1,7 +1,7 @@
 name: Update NHL Scoreboard
 
 # Runs by itself in the cloud (your PC can be off). One run stays on for about 5.5 hours and checks
-# every 30 minutes (:00 and :30), every 10 minutes while a game is near or on. It updates and publishes when an NHL game starts within 2 hours or
+# every 30 minutes (:00 and :30), every 10 minutes while a game is near or on, every 5 minutes from 40 minutes before a start. It updates and publishes when an NHL game starts within 2 hours or
 # is being played, and at least once every 6 hours otherwise (to grade finished games). When it ends
 # it starts the next run itself. The 6-hour schedule below only restarts the chain if it ever stops.
 on:
@@ -54,6 +54,15 @@ jobs:
             }
             return $false
           }
+          function StartsSoon {   # a game starts within 40 minutes (or is up to 10 minutes late): goalie, lineup and roster news
+            $now = (Get-Date).ToUniversalTime()
+            foreach ($g in (Get-Content 'nhl-data.json' -Raw | ConvertFrom-Json).games) {
+              if ($g.s -ne 'pre' -or -not $g.d) { continue }
+              $m = (([datetime]$g.d).ToUniversalTime() - $now).TotalMinutes
+              if ($m -le 40 -and $m -ge -10) { return $true }
+            }
+            return $false
+          }
           while (((Get-Date) - $start).TotalMinutes -lt 320) {
             $soon = $false; try { $soon = GameSoon } catch { $soon = $true }
             if ($soon -or ((Get-Date) - $lastRun).TotalHours -ge 6) {
@@ -66,6 +75,7 @@ jobs:
               $lastRun = Get-Date
             } else { "=== $((Get-Date).ToUniversalTime().ToString('u'))  no game within 2 hours, waiting" }
             $step = if ($soon) { 10 } else { 30 }   # every 10 minutes while a game is near or on (so finished games are graded fast), else 30
+            if ($soon) { try { if (StartsSoon) { $step = 5 } } catch { } }
             $n = Get-Date; $wait = ($step - ($n.Minute % $step)) * 60 - $n.Second
             if (((Get-Date) - $start).TotalMinutes + $wait / 60 -ge 320) { break }
             Start-Sleep -Seconds $wait

@@ -121,11 +121,13 @@ foreach ($g in $soon) {
   $open = $null; if ($g.bk -and $g.bk['Open']) { $open = "$($g.bk['Open'][0])" }
   $nowSp = if ($mxLine["$($g.id)"]) { "$($mxLine["$($g.id)"][0])" } else { $null }
   # (with the probable goalies and injury list as they stood before the game, for the framework model)
-  if ($g.ms -or $g.bk -or $g.pg) { $hist["$($g.id)"] = [ordered]@{ ms = $g.ms; sp = @($open, $nowSp); bk = $g.bk; pg = $g.pg; ninj = $g.ninj; at = $now.ToString('o') } }
+  if ($g.ms -or $g.bk -or $g.pg) { $hist["$($g.id)"] = [ordered]@{ ms = $g.ms; sp = @($open, $nowSp); bk = $g.bk; pg = $g.pg; ninj = $g.ninj; of = $g.of; at = $now.ToString('o') } }
 }
 foreach ($g in $games) { if ($g.s -eq 'post' -and $hist["$($g.id)"]) { $g | Add-Member -NotePropertyName snap -NotePropertyValue $hist["$($g.id)"] -Force } }
 # Games in progress: the sites drop their splits at the puck drop, so carry over the last pre-game ones
 foreach ($g in $games) { $hh = $hist["$($g.id)"]; if ($g.s -eq 'in' -and $hh -and -not $g.ms -and $hh['ms']) { $g | Add-Member -NotePropertyName ms -NotePropertyValue $hh['ms'] -Force } }
+# (and the goalies, injuries and official rosters, so the final bet stays as it was at the puck drop)
+foreach ($g in $games) { $hh = $hist["$($g.id)"]; if ($g.s -eq 'in' -and $hh) { foreach ($k in 'pg', 'ninj', 'of') { if (-not $g.$k -and $hh[$k]) { $g | Add-Member -NotePropertyName $k -NotePropertyValue $hh[$k] -Force } } } }
 $hist | ConvertTo-Json -Compress -Depth 8 | Set-Content $histPath -Encoding utf8
 
 # ── Lines for grading (lines-history.json): the Maddux line before the game, its closing line once started, otherwise
@@ -205,6 +207,13 @@ foreach ($g in $games) {
 }
 $totHist | ConvertTo-Json -Compress -Depth 6 | Set-Content $totPath -Encoding utf8
 "Totals history: $totN upcoming games tracked, $($totHist.Count) games saved"
+
+# Starting goalie changes in the last 24 hours, for the pre-game notes: gch = [[side, old name, new name, time]]
+foreach ($g in $games) { if (-not (Test-Pre $g) -or -not $totHist["$($g.id)"]) { continue }
+  $tl = @($totHist["$($g.id)"]['tl'] | Where-Object { $_ }); $chg = @()
+  foreach ($sd in @(@('a', 6), @('h', 8))) { for ($i = $tl.Count - 1; $i -ge 1; $i--) { $o = "$($tl[$i - 1][$sd[1]])"; $n = "$($tl[$i][$sd[1]])"
+    if ($o -and $n -and $o -ne $n) { if (([datetime]$tl[$i][0]).ToUniversalTime() -gt $now.AddHours(-24)) { $chg += , @($sd[0], $o, $n, ([datetime]$tl[$i][0]).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')) }; break } } }
+  if ($chg.Count) { $g | Add-Member -NotePropertyName gch -NotePropertyValue $chg -Force } }
 
 # ── Data file and the offline pages ──
 $json = [ordered]@{ league = 'nhl'; updated = $now.ToString('o'); teams = $teams; others = [ordered]@{}; confs = [ordered]@{}

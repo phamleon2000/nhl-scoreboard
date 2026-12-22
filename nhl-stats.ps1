@@ -103,13 +103,14 @@ function Add-NhlStats($games, $teams) {
       foreach ($r in ($m.Groups[1].Value | ConvertFrom-Json -Depth 50).props.pageProps.data) { $a = $toEspn["$($r.awayTeamAbbreviation)"]; $h = $toEspn["$($r.homeTeamAbbreviation)"]; if (-not $a -or -not $h) { continue }
         $g = $games | Where-Object { $_.s -eq 'pre' -and $_.a -eq $a -and $_.h -eq $h -and [math]::Abs((([datetime]$_.d).ToUniversalTime() - $now).TotalDays) -lt 4 } | Sort-Object d | Select-Object -First 1; if (-not $g) { continue }
         $st = { param($x) if ("$x" -match 'Confirmed') { 'Confirmed' } elseif ("$x" -match 'Likely') { 'Likely' } elseif ("$x" -match 'Unconfirmed') { 'Unconfirmed' } else { 'Projected' } }
-        $pg = [ordered]@{ a = @((& $findId $a $r.awayGoalieName), "$($r.awayGoalieName)", (& $st $r.awayNewsStrengthName)); h = @((& $findId $h $r.homeGoalieName), "$($r.homeGoalieName)", (& $st $r.homeNewsStrengthName)); at = $now.ToString('o') }
+        $iso = { param($x) if ($x) { try { ([datetime]$x).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { '' } } else { '' } }   # (4th and 5th: who reported it, and when)
+        $pg = [ordered]@{ a = @((& $findId $a $r.awayGoalieName), "$($r.awayGoalieName)", (& $st $r.awayNewsStrengthName), "$($r.awayNewsSourceName)", (& $iso $r.awayNewsCreatedAt)); h = @((& $findId $h $r.homeGoalieName), "$($r.homeGoalieName)", (& $st $r.homeNewsStrengthName), "$($r.homeNewsSourceName)", (& $iso $r.homeNewsCreatedAt)); at = $now.ToString('o') }
         $g | Add-Member -NotePropertyName pg -NotePropertyValue $pg -Force; $pgN++ } } catch { "DailyFaceoff skipped for ${day}: $($_.Exception.Message)" } }
   # Injuries (ESPN), on upcoming games in the next 8 days
   $injN = 0
   try { $byName = @{}; foreach ($k in $teams.Keys) { $byName["$($teams[$k][0]) $($teams[$k][1])"] = $k }
     $inj = @{}; foreach ($t in (Get-NhlJson 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl/injuries').injuries) { $k = $byName["$($t.displayName)"]; if (-not $k) { continue }
-      $inj[$k] = @($t.injuries | ForEach-Object { , @((& $findId $k $_.athlete.displayName), "$($_.athlete.displayName)", "$($_.status)") }) }
+      $inj[$k] = @($t.injuries | ForEach-Object { , @((& $findId $k $_.athlete.displayName), "$($_.athlete.displayName)", "$($_.status)", $(try { ([datetime]$_.date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { '' })) }) }
     foreach ($g in $games) { if ($g.s -ne 'pre' -or ([datetime]$g.d).ToUniversalTime() -gt $now.AddDays(8)) { continue }
       $g | Add-Member -NotePropertyName ninj -NotePropertyValue ([ordered]@{ a = @($inj[$g.a]); h = @($inj[$g.h]) }) -Force; $injN++ } } catch { "Injuries skipped: $($_.Exception.Message)" }
   # Lineups (Dec 20, user "show players confirm or not and line up game"): DailyFaceoff line combinations for teams
@@ -126,11 +127,26 @@ function Add-NhlStats($games, $teams) {
       foreach ($k in $need) { if (-not $slug[$k]) { continue }
         try { $pp = if ($slug[$k] -eq 'vancouver-canucks') { $first } else { & $getLu $slug[$k] }; $c = $pp.combinations; if (-not $c) { continue }
           $grp = { param($id) @($c.players | Where-Object { $_.groupIdentifier -eq $id } | ForEach-Object { "$($_.name)" }) }
-          $lus[$k] = [ordered]@{ up = "$($c.updatedAt)"; src = "$($c.sourceName)"
+          $lus[$k] = [ordered]@{ up = $(try { ([datetime]$c.updatedAt).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ') } catch { '' }); src = "$($c.sourceName)"
             f = @(foreach ($i in 1..4) { , @(& $grp "f$i") }); d = @(foreach ($i in 1..3) { , @(& $grp "d$i") }); g = @(& $grp 'g'); pp = @(& $grp 'pp1')
             out = @($c.players | Where-Object { $_.groupIdentifier -eq 'ir' -or $_.injuryStatus } | ForEach-Object { , @("$($_.name)", "$($_.injuryStatus)") })
-            gtd = @($c.players | Where-Object { $_.gameTimeDecision } | ForEach-Object { "$($_.name)" }) } } catch { "Lineup skipped for ${k}: $($_.Exception.Message)" } } }
+            gtd = @($c.players | Where-Object { $_.gameTimeDecision } | ForEach-Object { "$($_.name)" } | Select-Object -Unique) } } catch { "Lineup skipped for ${k}: $($_.Exception.Message)" } } }
     foreach ($g in $soonG) { if ($lus[$g.a] -or $lus[$g.h]) { $g | Add-Member -NotePropertyName lu -NotePropertyValue ([ordered]@{ a = $lus[$g.a]; h = $lus[$g.h]; at = $now.ToString('o') }) -Force; $luN++ } } } catch { "Lineups skipped: $($_.Exception.Message)" }
+  # Official game rosters (Dec 21, user "all player confirm"): from 3 hours before the start, the NHL's own list of dressed
+  # players and scratches for the game. The NHL posts it shortly before the game; until then the game has no "of".
+  #   of = { a: { ids, names, sc: [scratched names] }, h: {...}, at }
+  $ofN = 0; $ofMiss = @()
+  $near = @($games | Where-Object { $_.s -eq 'pre' -and ([datetime]$_.d).ToUniversalTime() -lt $now.AddHours(3) -and ([datetime]$_.d).ToUniversalTime() -gt $now.AddHours(-3) })
+  if ($near.Count) { try { $oid = @{}
+    foreach ($day in @($near | ForEach-Object { & $etDay $_.d } | Sort-Object -Unique)) { foreach ($wk in (Get-NhlJson "https://api-web.nhle.com/v1/schedule/$day").gameWeek) { foreach ($x in $wk.games) { $oid["$($wk.date)|$($toEspn[$x.awayTeam.abbrev])|$($toEspn[$x.homeTeam.abbrev])"] = $x.id } } }
+    foreach ($g in $near) { $id = $oid["$(& $etDay $g.d)|$($g.a)|$($g.h)"]; if (-not $id) { $ofMiss += "$($g.a)@$($g.h) (no NHL id)"; continue }
+      try { $p = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/play-by-play"; $rr = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/right-rail"
+        $nm = { param($x) "$($x.firstName.default) $($x.lastName.default)" }
+        $sd = { param($tid, $scr) $l = @($p.rosterSpots | Where-Object { $_.teamId -eq $tid }); if ($l.Count -lt 18) { return $null }
+          [ordered]@{ ids = @($l | ForEach-Object { $_.playerId }); names = @($l | ForEach-Object { & $nm $_ }); sc = @($scr | Where-Object { $_ } | ForEach-Object { & $nm $_ }) } }
+        $oa = & $sd $p.awayTeam.id $rr.gameInfo.awayTeam.scratches; $oh = & $sd $p.homeTeam.id $rr.gameInfo.homeTeam.scratches
+        if ($oa -or $oh) { $g | Add-Member -NotePropertyName of -NotePropertyValue ([ordered]@{ a = $oa; h = $oh; at = $now.ToString('o') }) -Force; $ofN++ } else { $ofMiss += "$($g.a)@$($g.h)" } } catch { "Official roster skipped for $($g.a)@$($g.h): $($_.Exception.Message)" } } } catch { "Official rosters skipped: $($_.Exception.Message)" }
+    "Official rosters: $ofN of $($near.Count) games in the next 3 hours posted$(if ($ofMiss.Count) { "; not yet: $($ofMiss -join ', ')" })" }
   "NHL stats: $(@($games | Where-Object x).Count) games with stats, $pgN with probable goalies, $injN with injury lists, $luN with lineups, $($players.Count) players"
   return @{ players = $players; goalies = $goalies }
 }

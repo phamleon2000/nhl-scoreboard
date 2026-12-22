@@ -637,6 +637,8 @@ table.dmms td:first-child, table.dmms th:first-child { text-align: left; color: 
 .gl-flag.gl-W { border: 2px solid #2563eb; background: color-mix(in srgb, #2563eb 9%, var(--surface)); }
 .lu { margin: 6px 0; font-size: .88rem; } .lu > summary { cursor: pointer; } .lu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 8px; margin-top: 6px; }
 .lu-team { border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; } .lu-lines { list-style: none; margin: 4px 0; padding: 0; } .lu-lines li { margin: 1px 0; }
+.pgc { margin: 6px 0; padding: 7px 9px; border: 1px solid var(--line); border-left: 4px solid #d97706; border-radius: 7px; font-size: .88rem; } .pgc.pgc-ok { border-left-color: #1e6b3a; }
+.pgc ul { list-style: none; margin: 4px 0 0; padding: 0; } .pgc li { margin: 2px 0; } .pgc-fin { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--line); }
 .lu-st { font-size: .7rem; font-weight: 700; padding: 1px 6px; border-radius: 4px; } .lu-ok { background: #1e6b3a; color: #fff; } .lu-proj { background: color-mix(in srgb, #d97706 18%, var(--surface)); color: #b45309; }
 .wktable td { white-space: normal; vertical-align: top; } .wktable .wkwhy { font-size: .8rem; max-width: 46ch; }
 .dec-WATCH { background: #2563eb; color: #fff; border-color: #2563eb; }
@@ -2288,10 +2290,16 @@ const NFW = NHL ? (() => {
   // Lineup: injured regulars who played in the team's last 3 games (so the absence is news); fixed rule, see NFW text
   function lineup(g, side) {
     const t = side ? g.h : g.a, inj = (done(g) ? g.snap?.ninj : g.ninj) || null, list = inj ? inj[side ? "h" : "a"] || [] : null;
-    if (!list) return { known: false, notes: [], fo: 1, ag: 1, out: [] };
+    // Dec 21 (user "after all news confirm I need calibration again before final bet"): once the NHL's official roster is
+    // posted, a listed player who is dressed counts as playing, and one who isn't (or an unlisted scratched regular) as out
+    const of = ((done(g) ? g.snap?.of : g.of) || {})[side ? "h" : "a"], dressed = of && of.ids ? new Set(of.ids.map(String)) : null;
+    if (!list && !dressed) return { known: false, notes: [], fo: 1, ag: 1, out: [] };
     const last3 = []; GAMES.forEach(x => { if ((x.a === t || x.h === t) && done(x) && x.d < g.d) last3.push(x.d.slice(0, 10)); }); last3.sort(); const cut = last3.slice(-3)[0] || "";
     let sF = 0, sD = 0; const out = [];
-    list.forEach(e => { if (!Array.isArray(e)) return; const [id, name, st] = e, p = PLY[String(id)]; if (!p || !/out|reserve|ir|suspen|day/i.test(st)) return;
+    const seen = new Set((list || []).filter(Array.isArray).map(e => String(e[0])));
+    const extra = dressed ? Object.keys(PLY).filter(id => PLY[id][0] === t && !dressed.has(id) && !seen.has(id)).map(id => [id, PLY[id][1], "Out, not dressed"]) : [];
+    (list || []).concat(extra).forEach(e => { if (!Array.isArray(e)) return; let [id, name, st] = e; const p = PLY[String(id)]; if (!p || !/out|reserve|ir|suspen|day/i.test(st)) return;
+      if (dressed) { if (dressed.has(String(id))) return; if (/day/i.test(st)) st = "Out, not dressed"; }
       if (p[5] < cut || p[4] < 10) return;   // already missing for a while (in the numbers), or a depth player
       const w = /day/i.test(st) ? 0.5 : 1; if (p[2] === "D") sD += w * p[4] / 120; else sF += w * p[4] / 180;
       out.push(`${name} (${p[2]}, ${p[4].toFixed(1)} min, ${st})`); });
@@ -6925,7 +6933,7 @@ function oneDecisionSection() {
       ${V.notes.length ? `<dt>Notes</dt><dd>${V.notes.map(n => `<div>⚠ ${n}</div>`).join("")}</dd>` : ""}</dl>`;
   const betLine = r => { const { c, V } = r, t = OD_TIER[V.tier];
     return `<div class="od-bet${isBet(r) ? " is-bet" : ""}">
-      <div class="od-main"><span class="od-v"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span></span><span class="od-pk"><small class="od-lab">${what(c)}</small><b class="od-pick">${c.pick}</b></span>
+      <div class="od-main"><span class="od-v"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span></span><span class="od-pk"><small class="od-lab">${what(c)}</small><b class="od-pick">${c.pick}</b>${isBet(r) ? finalTag(r.g) : ""}</span>
         <span class="od-num od-ch"><b>${pct(c)}</b><small class="dim">chance</small></span><span class="od-num od-ed">${edgeCell(V)}<small class="dim">vs market</small></span>
         <span class="od-gr">${ckCell(V)}</span><span class="od-res">${resCell(c)}</span></div>
       ${V.notes.length ? `<div class="od-warn">⚠ ${V.notes[0]}${V.notes.length > 1 ? ` <span class="dim">+${V.notes.length - 1} more</span>` : ""}</div>` : ""}
@@ -7231,6 +7239,7 @@ document.addEventListener("change", e => { const s = e.target.closest && e.targe
       ${teamRow(g.a, g.as, fin, fin && as < hs, g.n ? null : "away")}
       ${teamRow(g.h, g.hs, fin, fin && hs < as, g.n ? null : "home")}
       ${gf}
+      ${(() => { try { return pregameBox(g); } catch { return ""; } })()}
       ${(() => { try { return lineupBox(g); } catch { return ""; } })()}
       <div class="cswrap" data-g="${g.id}">${cardScores(g)}</div>
       ${cardOdds(g)}
@@ -8100,11 +8109,50 @@ const glWatchTxt = W => { const by = {}; W.out.forEach(w => (by[w.side] = by[w.s
 // Dec 20 (user "show players confirm or not and line up game"): each upcoming game's lineups from DailyFaceoff, with the
 // starting goalies' status. A lineup counts as confirmed when DailyFaceoff updated it within 10 hours of puck drop
 // (morning skate or warmups); older lines are the last known (projected) lines.
+// Dec 21 (user "all player confirm and display notes"): only the NHL's official game roster counts as confirmed now. Lines a
+// reporter posted within 10 hours are "reported"; DailyFaceoff's "Last Game" lines are just the previous game's.
 const luShort = n => { const p = String(n || "").split(" "); return p.length > 1 ? `${p[0][0]}. ${p.slice(1).join(" ")}` : n; };
 function luStatus(g, L) { if (!L || !L.up) return { ok: false, txt: "no lineup yet" };
-  const up = Date.parse(L.up), ok = !isNaN(up) && Date.parse(g.d) - up <= 10 * 36e5;
+  const up = Date.parse(L.up), rep = !isNaN(up) && Date.parse(g.d) - up <= 10 * 36e5 && !/last game/i.test(L.src || "");
+  const ok = !!(g.of && g.of[L === (g.lu || {}).a ? "a" : "h"]);
   const when = isNaN(up) ? "" : new Date(up).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
-  return { ok, txt: ok ? `✓ confirmed · ${when}` : `projected · last update ${when}` }; }
+  return { ok, txt: ok ? "✓ official NHL roster posted" : rep ? `reported ${when}, not official yet` : `not confirmed · last update ${when}` }; }
+// ── Pre-game check: is every goalie and player confirmed, what is still missing, and the news worth knowing ──
+const pgTime = s => { const t = Date.parse(s); return isNaN(t) ? "" : new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); };
+const pgKey = n => { const p = String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s-]/g, "").trim().split(/\s+/); return p.length > 1 ? p[0][0] + " " + p.slice(1).join(" ") : p[0]; };
+function pregameOf(g) {
+  const R = { wait: [], notes: [], side: {} }, pg = g.pg || {}, of = g.of || {}, lu = g.lu || {};
+  ["a", "h"].forEach(s => { const t = g[s], p = pg[s], o = of[s], L = lu[s], set = o ? new Set(o.names.map(pgKey)) : null, E = R.side[s] = {};
+    const ids = o ? new Set(o.ids.map(String)) : null, inGoal = !o || !p || (p[0] ? ids.has(String(p[0])) : set.has(pgKey(p[1])));
+    E.goalie = !!(p && p[1] && p[2] === "Confirmed" && inGoal); E.players = !!o;
+    if (!E.goalie) R.wait.push(`${t} goalie`); if (!E.players) R.wait.push(`${t} players`);
+    if (p && p[1] && !inGoal) R.notes.push([1, `${t}: ${p[1]} was listed to start but is not on the official roster`]);
+    (g.gch || []).filter(c => c[0] === s).forEach(c => R.notes.push([1, `${t} goalie changed from ${c[1]} to ${c[2]} (${pgTime(c[3])})`]));
+    if (o) { const exp = L ? [].concat(...(L.f || []), ...(L.d || [])) : [], miss = exp.filter(n => n && !set.has(pgKey(n)));
+      if (miss.length) R.notes.push([1, `${t} not dressed, but in the last posted lines: ${miss.map(luShort).join(", ")}`]);
+      if (o.sc && o.sc.length) R.notes.push([0, `${t} scratches: ${o.sc.map(luShort).join(", ")}`]); }
+    const gtd = [...new Set((L && L.gtd) || [])]; gtd.forEach(n => R.notes.push(o ? [0, `${t}: ${n} was a game-time decision and ${set.has(pgKey(n)) ? "is playing" : "is out"}`] : [1, `${t}: ${n} is a game-time decision`]));
+    ((g.ninj && g.ninj[s]) || []).filter(e => Array.isArray(e) && e[3] && Date.parse(g.d) - Date.parse(e[3]) < 36 * 36e5 && !(/day/i.test(e[2]) && gtd.some(n => pgKey(n) === pgKey(e[1]))))
+      .forEach(e => R.notes.push([o ? 0 : 1, `${t}: ${e[1]} listed ${e[2]} (${pgTime(e[3])})${o ? ids.has(String(e[0])) ? ", but is dressed tonight" : ", not dressed" : ""}`])); });
+  R.final = !R.wait.length; return R;
+}
+// Tag beside a pick: final only when both goalies and both official rosters are confirmed (the numbers are recalculated from them)
+function finalTag(g) { if (!NHL || done(g) || !(g.pg || g.lu || g.of)) return ""; const R = pregameOf(g); if (g.s === "in" && !R.final) return "";
+  return R.final ? `<span class="lu-st lu-ok">FINAL BET ✓</span>` : `<span class="lu-st lu-proj">NOT FINAL YET</span>`; }
+function pregameBox(g) {
+  if (!NHL || done(g) || !(g.pg || g.lu || g.of)) return "";
+  const R = pregameOf(g); if (g.s === "in" && !R.final) return "";   // started before everything was confirmed: nothing left to wait for
+  const pg = g.pg || {}, chip = (ok, t) => `<span class="lu-st ${ok ? "lu-ok" : "lu-proj"}">${t}</span>`;
+  const row = s => { const p = pg[s], E = R.side[s], S = luStatus(g, (g.lu || {})[s]);
+    return `<li><b>${g[s]}</b> 🥅 ${p && p[1] ? ndEsc(p[1]) : "goalie not announced"} ${chip(E.goalie, E.goalie ? "CONFIRMED ✓" : p && p[2] === "Likely" ? "LIKELY" : "NOT CONFIRMED")}${p && p[3] ? ` <span class="dim">${ndEsc(p[3])}, ${pgTime(p[4])}</span>` : ""}<br>
+      👥 players ${chip(E.players, E.players ? "CONFIRMED ✓" : "NOT CONFIRMED")} <span class="dim">${E.players ? "official NHL roster" : S.txt.replace("not confirmed · last update", "last posted lines")}</span></li>`; };
+  const O = glanceOf(g), bets = O.bets.map(b => b.c.pick).concat(O.tot ? [`Over ${O.tot.W.L}`] : []), at = (g.of || g.pg || g.lu).at;
+  const fin = R.final ? `<b>${bets.length ? `FINAL BET: ${bets.join(", ")}` : "FINAL: no bet, PASS"}</b> <span class="dim">· recalculated with the confirmed goalies and players</span>`
+    : `<b>Final bet not ready.</b> Waiting for: ${R.wait.join(", ")}`;
+  return `<div class="pgc${R.final ? " pgc-ok" : ""}"><div><b>Pre-game check</b> ${chip(R.final, R.final ? "ALL CONFIRMED ✓" : "NOT ALL CONFIRMED")} <span class="dim">news checked ${pgTime(at)}</span></div>
+    <ul>${row("a")}${row("h")}</ul>${R.notes.length ? `<ul>${R.notes.sort((x, y) => y[0] - x[0]).map(n => `<li>${n[0] ? "⚠" : "📝"} ${ndEsc(n[1])}</li>`).join("")}</ul>` : `<div class="dim">No new injury or goalie notes.</div>`}
+    <div class="pgc-fin">${fin}</div></div>`;
+}
 function lineupBox(g) {
   if (!NHL || done(g) || !g.lu) return "";
   const pg = g.pg || {}, gs = s => { const p = pg[s]; if (!p || !p[1]) return `<span class="dim">goalie not announced</span>`;
@@ -8119,14 +8167,14 @@ function lineupBox(g) {
       ${L.out && L.out.length ? `<div class="dim">Out: ${L.out.map(o => `${luShort(o[0])}${o[1] ? ` (${String(o[1]).toUpperCase()})` : ""}`).join(", ")}</div>` : ""}</div>`; };
   const sa = luStatus(g, g.lu.a), sh = luStatus(g, g.lu.h), gst = s => (pg[s] && pg[s][2]) || "not announced";
   return `<details class="lu"><summary><b>Lineups</b> <span class="lu-st ${sa.ok ? "lu-ok" : "lu-proj"}">${g.a} ${sa.ok ? "✓" : "?"}</span> <span class="lu-st ${sh.ok ? "lu-ok" : "lu-proj"}">${g.h} ${sh.ok ? "✓" : "?"}</span> <span class="dim">· goalies ${gst("a")} / ${gst("h")} · tap to show</span></summary>
-    <div class="lu-grid">${team("a")}${team("h")}</div><p class="dim" style="font-size:.8rem">From DailyFaceoff. ✓ = lines updated within 10 hours of puck drop (morning skate or warmups); ? = last known lines.</p></details>`;
+    <div class="lu-grid">${team("a")}${team("h")}</div><p class="dim" style="font-size:.8rem">From DailyFaceoff. ✓ = the NHL's official roster for this game is posted; ? = not official yet, these are the last posted lines.</p></details>`;
 }
 function glanceCard(g) {
   const o = glanceOf(g); let h = "";
   o.bets.forEach(({ c, V }) => { const t = OD_TIER[V.tier];
-    h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
+    h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${finalTag(g)}${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
   o.skip.forEach(({ c }) => { h += `<div class="gl-flag gl-SKIP"><span class="dec dec-PASS">PASS</span> <span class="dim">${c.pick} · home pick with our goalie better (skip rule)</span></div>`; });
-  if (o.tot) h += `<div class="gl-flag gl-BET"><span class="dec dec-BET">TOTALS RULE</span> <b class="gl-pick">Over ${o.tot.W.L}</b> <span class="dim">${o.tot.H.map(T => T.name).join(" · ")}</span>${totGoalieWarn(g) ? `<div class="gl-note">⚠ ${totGoalieWarn(g)}</div>` : ""}</div>`;
+  if (o.tot) h += `<div class="gl-flag gl-BET"><span class="dec dec-BET">TOTALS RULE</span> <b class="gl-pick">Over ${o.tot.W.L}</b>${finalTag(g)} <span class="dim">${o.tot.H.map(T => T.name).join(" · ")}</span>${totGoalieWarn(g) ? `<div class="gl-note">⚠ ${totGoalieWarn(g)}</div>` : ""}</div>`;
   if (o.watch && !o.tot) h += `<div class="gl-flag gl-W"><span class="dec dec-WATCH">👁 WATCH</span> ${glWatchTxt(o.watch)} <span class="dim">· watch only, not a bet</span>${o.watch.out.some(w => w.k === "weakg") && totGoalieWarn(g) ? `<div class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</div>` : ""}</div>`;
   return h ? `<div class="gl-cardflags">${h}</div>` : "";
 }
@@ -8142,14 +8190,14 @@ function glanceStrip() {
   const when = g => g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
   const game = g => `<b>${g.a}</b> @ <b>${g.h}</b> <span class="dim">· ${when(g)}</span>`;
   const betRow = ({ g, c, V }) => { const t = OD_TIER[V.tier];
-    return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
+    return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${finalTag(g)}${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
   const nTop = bets.filter(b => b.V.tier === "TOP").length, nNews = bets.filter(b => b.V.tier === "NEWS").length;
   const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${tots.length ? ` · <b>${tots.length} totals rule bet${tots.length === 1 ? "" : "s"}</b>` : ""}${watch.length ? ` · <b class="gl-wc">👁 ${watch.length} watch</b>` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
     : `<span class="dim">No games in the next 30 hours.</span>`;
   box.hidden = false;
   box.innerHTML = `<div class="gl-head"><span class="gl-title">At a glance</span><span class="gl-sum">${head}</span></div>
     ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge 0.5+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
-    ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span><span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totGoalieWarn(g) ? `<span class="gl-note">⚠ ${totGoalieWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+    ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span>${finalTag(g)}<span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totGoalieWarn(g) ? `<span class="gl-note">⚠ ${totGoalieWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>`).join(", ")}</p>` : ""}
     ${watch.length ? `<details class="gl-watch" open><summary><span class="dec dec-WATCH">👁 WATCH</span> Totals watch: ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W"><span class="dec dec-WATCH">👁 WATCH</span>${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
     <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">Full verdicts on Final decision →</button></p>`;
