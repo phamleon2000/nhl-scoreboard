@@ -77,12 +77,14 @@ function Add-NhlStats($games, $teams) {
   }
   $cache | ConvertTo-Json -Compress -Depth 6 | Set-Content $cachePath -Encoding utf8
   # Rosters: full names and ids, for goalie and injury matching
+  # (Dec 23: names are compared without accents: DailyFaceoff's "Merilainen" has an umlaut at the NHL)
+  $plain = { param($s) ([regex]::Replace("$s".Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')).ToLower().Trim() }
   $roster = @{}; $names = @{}
   foreach ($k in $teams.Keys) { $ab = if ($toNhl[$k]) { $toNhl[$k] } else { $k }
     try { $r = Get-NhlJson "https://api-web.nhle.com/v1/roster/$ab/current"
       foreach ($grp in @(@($r.forwards, 'F'), @($r.defensemen, 'D'), @($r.goalies, 'G'))) { foreach ($p in $grp[0]) { $full = "$($p.firstName.default) $($p.lastName.default)"
-        $roster["$k|$($full.ToLower())"] = $p.id; $roster["$k|last|$("$($p.lastName.default)".ToLower())"] = $p.id; $names["$($p.id)"] = @($k, $full, $grp[1]) } } } catch { "roster skipped for ${k}: $($_.Exception.Message)" } }
-  $findId = { param($team, $name) $n = "$name".ToLower().Trim(); $id = $roster["$team|$n"]; if (-not $id) { $id = $roster["$team|last|$(($n -split ' ')[-1])"] }; $id }
+        $roster["$k|$(& $plain $full)"] = $p.id; $roster["$k|last|$(& $plain $p.lastName.default)"] = $p.id; $names["$($p.id)"] = @($k, $full, $grp[1]) } } } catch { "roster skipped for ${k}: $($_.Exception.Message)" } }
+  $findId = { param($team, $name) $n = & $plain $name; $id = $roster["$team|$n"]; if (-not $id) { $id = $roster["$team|last|$(($n -split ' ')[-1])"] }; $id }
   # Players: games and average minutes this season, from the box scores
   $pl = @{}; $byDate = $games | Where-Object { $_.s -eq 'post' -and $cache["$($_.id)"] } | Sort-Object d
   $goalies = @{}

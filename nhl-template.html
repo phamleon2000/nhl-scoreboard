@@ -2275,14 +2275,19 @@ const NFW = NHL ? (() => {
   }
   // Goalie for one side: the probable starter saved before the game (DailyFaceoff), else the actual starter of a past
   // game (backfilled), else the team's most frequent recent starter (projected, unknown)
+  // Dec 23: DailyFaceoff can spell a name without its accents (Merilainen / Meriläinen). When the update found no player id,
+  // the goalie is matched here by name on the same team, accents and case ignored
+  const gkKey = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
+  const gkByName = (t, n) => { const k = gkKey(n); return k ? Object.keys(GKN).find(id => GKN[id][1] === t && gkKey(GKN[id][0]) === k) || null : null; };
   function goalieOf(g, side, F) {
     const t = side ? g.h : g.a, pg = (done(g) ? g.snap?.pg : g.pg) || null, p = pg && pg[side ? "h" : "a"];
     const recent = (F.starts[t] || []).slice(-10), count = {}; recent.forEach(s => count[s.id] = (count[s.id] || 0) + 1);
     const byStarts = Object.keys(count).sort((x, y) => count[y] - count[x]);
     let id = null, status = "Unknown", src = "";
-    if (p && p[0]) { id = String(p[0]); status = p[2] || "Projected"; src = "DailyFaceoff before the game"; }
+    const pid = p ? p[0] || gkByName(t, p[1]) : null;
+    if (pid) { id = String(pid); status = p[2] || "Projected"; src = "DailyFaceoff before the game"; }
     else if (done(g)) { const s = g.x && g.x.gk.find(k => k[4] && k[1] === side); if (s) { id = String(s[0]); status = "Backfilled"; src = "actual starter (no pregame goalie report was saved)"; } }
-    if (!id && byStarts.length) { id = byStarts[0]; status = "Unknown"; src = "most starts in the team's last 10 games"; }
+    if (!id && byStarts.length) { id = byStarts[0]; status = "Unknown"; src = p && p[1] ? `DailyFaceoff lists ${p[1]}, who could not be matched to the stats: using the most starts in the last 10 games` : "most starts in the team's last 10 games"; }
     const all = Object.keys(count).concat(Object.keys(F.G).filter(k => (GKN[k] || [])[1] === t)); const backup = [...new Set(all)].find(k => k !== id) || null;
     const name = id ? (GKN[id] ? GKN[id][0] : p && p[1] ? p[1] : `#${id}`) : "unknown";
     return { id, name, status, src, f: id ? F.gkF(id) : 1, gp: id && F.G[id] ? F.G[id].gp : 0, backup, backupName: backup ? (GKN[backup] ? GKN[backup][0] : `#${backup}`) : "league-average goalie", bf: backup ? F.gkF(backup) : 1 };
@@ -2293,7 +2298,8 @@ const NFW = NHL ? (() => {
     // Dec 21 (user "after all news confirm I need calibration again before final bet"): once the NHL's official roster is
     // posted, a listed player who is dressed counts as playing, and one who isn't (or an unlisted scratched regular) as out
     const of = ((done(g) ? g.snap?.of : g.of) || {})[side ? "h" : "a"], dressed = of && of.ids ? new Set(of.ids.map(String)) : null;
-    if (!list && !dressed) return { known: false, notes: [], fo: 1, ag: 1, out: [] };
+    // Dec 23: a list with no players in it can't be told apart from a feed that skipped the team, so it isn't "known"
+    if (!dressed && !(list && list.some(Array.isArray))) return { known: false, blank: !!list, notes: [], fo: 1, ag: 1, out: [] };
     const last3 = []; GAMES.forEach(x => { if ((x.a === t || x.h === t) && done(x) && x.d < g.d) last3.push(x.d.slice(0, 10)); }); last3.sort(); const cut = last3.slice(-3)[0] || "";
     let sF = 0, sD = 0; const out = [];
     const seen = new Set((list || []).filter(Array.isArray).map(e => String(e[0])));
@@ -6678,11 +6684,21 @@ function nhlCk(g, team) {
 }
 const ruleHits = c => RULES.filter(R => R.part === c.part && R.kind === c.kind && R.test(c).every(Boolean));
 // Markets with no rule in this league, and why they're PASS
-const NO_RULE = BB ? {} : NHL ? { "fg|ou": "NHL totals are skipped (65–59, −6.4 units at the real prices)", "fg|pl": "no puck line rule yet: its own record is building (see the week-by-week record)" } : CFB ? { "h1|ats": "no college rule for 1st-half spreads (46% for BET)", "h2|ou": "2nd-half totals are skipped (39.5%)" }
+const NO_RULE = BB ? {} : NHL ? { "fg|ou": "no Totals rule applies, and the model's own total picks are skipped (they lose at the real prices)", "fg|pl": "no puck line rule yet: its own record is building (see the week-by-week record)" } : CFB ? { "h1|ats": "no college rule for 1st-half spreads (46% for BET)", "h2|ou": "2nd-half totals are skipped (39.5%)" }
   : { "fg|ou": "NFL totals are skipped (44.7% this season)", "h1|ats": "no NFL half rule yet (too few half games)", "h1|ou": "no NFL half rule yet (too few half games)",
       "h2|ats": "no NFL half rule yet (too few half games)", "h2|ou": "no NFL half rule yet (too few half games)" };
 // The final decision for one pick under My rules: BET when it passes a rule, otherwise PASS with what it missed
+// Dec 23: one answer on totals. When a Totals rule bets the over, the game's total row shows that bet instead of a PASS on the
+// model's own total pick. Display only: the season records of My rules still grade the model's own picks as before
+function totShow(c) {
+  if (!NHL || !NFW || c.kind !== "ou" || c.part !== "fg") return c;
+  try { const C = NFW.card(c.g), W = C && emWatchOf(c.g, C), H = totRulesOf(W); if (!H.length) return c;
+    const o = C.cands.find(x => x.mk === "tot" && x.side === "Over"), pr = W.P.tot.p[0], t = +c.g.hs + +c.g.as, same = c.fw && c.fw.side === "Over";
+    return { ...c, tr: H, pick: `Over ${W.L} ${fmtOdds(pr)}`, line: W.L, price: pr, cover: o ? o.p : null, fw: o || null, sv: same ? c.sv : c.sv ? -c.sv : c.sv, pm: same ? c.pm : null,
+      res: done(c.g) ? (t === W.L ? null : t > W.L) : undefined }; } catch { return c; }
+}
 function finalRule(c) {
+  if (c.tr) return { bet: true, H: c.tr, why: c.tr.map(R => R.name).join(" · ") };
   const H = ruleHits(c); if (H.length) return { bet: true, H, why: H.map(R => R.name).join(" · ") };
   const Rs = RULES.filter(R => R.part === c.part && R.kind === c.kind);
   if (!Rs.length) return { bet: false, H, why: NO_RULE[`${c.part}|${c.kind}`] || (BB ? "no basketball rule yet: waiting for enough graded games" : "no rule for this bet") };
@@ -6742,7 +6758,7 @@ function weekPicksSection() {
         out.push({ g, type: "Puck line", pick: c.pick.replace(/ [+−-]\d+$/, ""), price: c.price, grade: V && V.grade, why: H.map(R => R.name.replace(/ ?\(puck line\)/, "")).join(" · "), keys: H.map(R => "pl:" + R.id), names: H.map(R => R.name.replace(/ ?\(puck line\)/, "")),
           res: c.res, u: c.res === true ? emPay(c.price) : c.res === false ? -1 : 0, warn: !done(g) && V && V.notes.length ? V.notes[0] : "" }); }); } catch {}
       try { const C = NFW.card(g), W = C && emWatchOf(g, C), H = totRulesOf(W); if (H.length) { const pr = W.P.tot.p[0], t = +g.hs + +g.as, res = done(g) ? (t === W.L ? null : t > W.L) : undefined;
-        out.push({ g, type: "Total", pick: `Over ${W.L}`, price: pr, grade: "", why: H.map(T => T.name).join(" · "), keys: H.map(T => "tot:" + T.name), names: H.map(T => T.name), res, u: res === true ? emPay(pr) : res === false ? -1 : 0, warn: !done(g) ? totGoalieWarn(g) : "" }); } } catch {}
+        out.push({ g, type: "Total", pick: `Over ${W.L}`, price: pr, grade: "", why: H.map(T => T.name).join(" · "), keys: H.map(T => "tot:" + T.name), names: H.map(T => T.name), res, u: res === true ? emPay(pr) : res === false ? -1 : 0, warn: !done(g) ? totWarn(g) : "" }); } } catch {}
     });
     return out; };
   const pctTxt = (w, l, u) => w + l ? ` <span class="${u >= 0 ? "pos" : "neg"}">${(w / (w + l) * 100).toFixed(1)}%</span>` : "";
@@ -6756,12 +6772,21 @@ function weekPicksSection() {
   const grpTxt = k => { const x = G[k]; return x && x.w + x.l ? `${x.w}–${x.l}${pctTxt(x.w, x.l, x.u)}` : `<span class="dim">no results yet</span>`; };
   const whyTxt = r => (r.keys || []).map((k, i) => `${r.names[i]} <span class="wkpct">(${grpTxt(k)})</span>`).join(" · ") || r.why;
   const grpRows = Object.keys(G).sort((a, b) => (G[b].w / Math.max(1, G[b].w + G[b].l)) - (G[a].w / Math.max(1, G[a].w + G[a].l)));
-  const resCell = r => r.res === undefined ? (r.g.s === "in" ? `<span class="neg">live</span>` : `<span class="dim">–</span>`) : r.res === null ? `<span class="verdict">push</span>` : `<span class="verdict ${r.res ? "hit" : "miss"}">${r.res ? "✓ won" : "✗ lost"}</span>`;
+  // Dec 25 (user "tag those and add up win/lose after day end"): each finished pick gets a WON / LOST / PUSH tag,
+  // and each day ends with its won–lost, win % and units once every game that day is final
+  const resCell = r => r.res === undefined ? (r.g.s === "in" ? `<span class="neg">live</span>` : `<span class="dim">–</span>`) : r.res === null ? `<span class="gtag gtag-y">PUSH</span>`
+    : `<span class="gtag gtag-${r.res ? "g" : "r"}">${r.res ? "WON" : "LOST"}</span> <span class="${r.u >= 0 ? "pos" : "neg"}">${r.u >= 0 ? "+" : "−"}${Math.abs(r.u).toFixed(2)} u</span>`;
+  const dayTot = L => { const w = L.filter(r => r.res === true).length, l = L.filter(r => r.res === false).length, p = L.filter(r => r.res === null).length, o = L.filter(r => r.res === undefined).length, u = L.reduce((s, r) => s + r.u, 0);
+    return o ? `<span class="dim">${w + l + p ? `so far ${w}–${l}${p ? `–${p}` : ""} · ` : ""}${o} to play · total after the last game</span>`
+      : `${gTagK(u > 0 ? "g" : u < 0 ? "r" : "y").replace(/>[^<]*</, `>${u > 0 ? "Winning day" : u < 0 ? "Losing day" : "Even day"}<`)}<b>${w}–${l}${p ? `–${p}` : ""}</b>${pctTxt(w, l, u)} · <b class="${u >= 0 ? "pos" : "neg"}">${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} u</b>`; };
+  const pickRow = r => `<tr class="${r.res === undefined ? "strongrow" : ""}"><td><b>${r.g.a}</b> @ <b>${r.g.h}</b><div class="dim">${when(r.g)}</div></td><td><span class="dec dec-BET">BET${r.grade ? ` · ${r.grade}` : ""}</span> <b>${r.pick}</b> ${isNaN(r.price) ? "" : fmtOdds(r.price)} <span class="dim">· ${r.type}</span><div class="dim wkwhy">${whyTxt(r)}</div>${r.warn ? `<div class="neg wkwhy">⚠ ${r.warn}</div>` : ""}</td><td>${resCell(r)}</td></tr>`;
+  const byDay = () => { const D = [], idx = {}; rows.forEach(r => { const k = gameDay(r.g); if (!(k in idx)) { idx[k] = D.length; D.push({ k, L: [] }); } D[idx[k]].L.push(r); }); return D; };
   const when = g => done(g) ? `final · ${g.a} ${g.as}–${g.hs} ${g.h}` : g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
   sec.hidden = false;
   box.innerHTML = `<p class="sub"><b>${weekName(cur)}</b>: ${rows.length} bet${rows.length === 1 ? "" : "s"} · ${sum(rows)}${prev.length ? ` <span class="dim">· ${weekName(cur - 1)}:</span> ${sum(prev)}` : ""}</p>
     <div class="avgwrap"><table class="ptable wktable"><tr><th>Game</th><th>Pick</th><th>Result</th></tr>
-    ${rows.length ? rows.map(r => `<tr class="${r.res === undefined ? "strongrow" : ""}"><td><b>${r.g.a}</b> @ <b>${r.g.h}</b><div class="dim">${when(r.g)}</div></td><td><span class="dec dec-BET">BET${r.grade ? ` · ${r.grade}` : ""}</span> <b>${r.pick}</b> ${isNaN(r.price) ? "" : fmtOdds(r.price)} <span class="dim">· ${r.type}</span><div class="dim wkwhy">${whyTxt(r)}</div>${r.warn ? `<div class="neg wkwhy">⚠ ${r.warn}</div>` : ""}</td><td>${resCell(r)}</td></tr>`).join("")
+    ${rows.length ? byDay().map(({ k, L }) => `<tr class="wkday"><td colspan="3"><b>${dayLabel(k)}</b> <span class="dim">· ${L.length} bet${L.length === 1 ? "" : "s"}</span></td></tr>`
+        + L.map(pickRow).join("") + `<tr class="srtotal wkdaytot"><td><b>${dayLabel(k)} total</b></td><td colspan="2">${dayTot(L)}</td></tr>`).join("")
       : `<tr><td colspan="3" class="dim">No rule bets yet this week.</td></tr>`}</table></div>
     ${grpRows.length ? `<details class="wkgroups" open><summary>Win % for each group <span class="dim">(season, finished games)</span></summary><div class="avgwrap"><table class="ptable"><tr><th>Group</th><th>Bet</th><th>Record</th><th>Win %</th><th>Units</th></tr>
     ${grpRows.map(k => { const x = G[k], n = x.w + x.l + x.p; return `<tr><td>${gTag(x.u, n)}<b>${x.name}</b></td><td class="dim">${x.type}</td><td>${x.w}–${x.l}${x.p ? `–${x.p}` : ""}</td><td><b class="${x.u >= 0 ? "pos" : "neg"}">${x.w + x.l ? (x.w / (x.w + x.l) * 100).toFixed(1) + "%" : "–"}</b></td><td class="${x.u >= 0 ? "pos" : "neg"}">${x.u >= 0 ? "+" : "−"}${Math.abs(x.u).toFixed(1)} u</td></tr>`; }).join("")}</table></div>
@@ -6789,7 +6814,7 @@ function rulesSection() {
   const sel = fdWeek === "now" ? soon : GAMES.filter(g => g.w === +fdWeek).sort((a, b) => a.d.localeCompare(b.d));
   // Final decision: every game, every pick (full game, 1st half, 2nd half at halftime), BET when it passes a rule
   const ORD = { "fg|ats": 0, "fg|pl": 0.5, "fg|ou": 1, "h1|ats": 2, "h1|ou": 3, "h2|ats": 4, "h2|ou": 5 };
-  const games = sel.map(g => ({ g, C: cands(g).slice().sort((a, b) => ORD[`${a.part}|${a.kind}`] - ORD[`${b.part}|${b.kind}`]).map(c => ({ c, F: finalRule(c) })) }));
+  const games = sel.map(g => ({ g, C: cands(g).slice().sort((a, b) => ORD[`${a.part}|${a.kind}`] - ORD[`${b.part}|${b.kind}`]).map(totShow).map(c => ({ c, F: finalRule(c) })) }));
   const nBet = games.reduce((s, x) => s + x.C.filter(y => y.F.bet).length, 0), nPick = games.reduce((s, x) => s + x.C.length, 0);
   const near = games.flatMap(x => x.C.filter(y => y.F.short && y.c.res === undefined).map(y => y.c));
   const selBet = games.flatMap(x => x.C.filter(y => y.F.bet && y.c.res !== undefined).map(y => y.c)), selPass = games.flatMap(x => x.C.filter(y => !y.F.bet && y.c.res !== undefined).map(y => y.c));
@@ -6873,32 +6898,38 @@ function oneVerdict(c) {
   const gap = c.pm && c.pm.gap != null ? c.pm.gap : null;
   const unknownG = !!x && !done(c.g) && !x.goalsKnown;
   const rate = F.bet && F.H.some(R => R.id === "hRate");
-  const tier = !F.bet ? "PASS" : unknownG ? "NEWS" : rate ? "TOP" : "BET";
+  const oldP = F.bet && !done(c.g) && c.g.s !== "in" && !!priceOld(c.g);   // Dec 23: a price over 6 hours old is never a TOP BET
+  const tier = !F.bet ? "PASS" : unknownG ? "NEWS" : oldP ? "OLD" : rate ? "TOP" : "BET";
   const notes = [];
+  if (oldP) notes.push(`the price is over ${NFW_RULES.maxAgeH} hours old: check the current odds before betting`);
+  // Dec 23: a home pick skipped only because our goalie is better, while a backup start on either side would make it a bet
+  const skipOpen = !F.bet && !done(c.g) && c.kind === "pl" && !!(c.home && x && x.projW && x.rg && x.gk) && [x.gT, x.gO].some(k => k.status !== "Confirmed") && (x.gT.bf >= x.gO.f || x.gT.f >= x.gO.bf);
+  if (skipOpen) notes.push(`goalies not all confirmed (${x.gT.name} ${x.gT.status}, ${x.gO.name} ${x.gO.status}): a backup start could turn this PASS into a bet`);
+  if (c.tr && totGoalieWarn(c.g) && !done(c.g)) notes.push(totGoalieWarn(c.g));
   if (tier === "NEWS") notes.push(`starting goalies not confirmed yet (${x.gT.name} ${x.gT.status}, ${x.gO.name} ${x.gO.status}): check the starters before betting`);
   if (F.bet && gap != null && gap >= 15) notes.push("money 15+ pts over bets");
   if (F.bet && x && !x.projW) notes.push("the projected score has the other team winning");
   if (F.bet && fc && fw && fw.evScen && fw.evScen.some(e => e < 0)) notes.push("the model's edge is gone if a backup goalie starts");
   // grade (Lean checklist): A = rating edge + the 5-on-5 xG matchup also on our side, B+ = rating edge only
-  const grade = !F.bet ? null : x && x.xm != null && x.xm > 0 ? "A" : "B+";
-  return { F, ck, x, fw, fc, diff, gap, tier, notes, grade };
+  const grade = !F.bet || c.tr ? null : x && x.xm != null && x.xm > 0 ? "A" : "B+";
+  return { F, ck, x, fw, fc, diff, gap, tier, notes, grade, skipOpen, chip: skipOpen ? "PASS · check goalies" : c.tr && tier === "BET" ? "TOTALS RULE BET" : c.tr && tier === "OLD" ? "TOTALS RULE · old price" : OD_TIER[tier][1] };
 }
-const OD_TIER = { TOP: ["TOP", "★ TOP BET"], NEWS: ["NEWS", "TOP BET · check goalies"], BET: ["BET", "BET"], PASS: ["PASS", "PASS"] };
-const OD_ORD = { TOP: 0, NEWS: 1, BET: 2, PASS: 3 };
+const OD_TIER = { TOP: ["TOP", "★ TOP BET"], NEWS: ["NEWS", "TOP BET · check goalies"], OLD: ["NEWS", "TOP BET · old price"], BET: ["BET", "BET"], PASS: ["PASS", "PASS"] };
+const OD_ORD = { TOP: 0, NEWS: 1, OLD: 1, BET: 2, PASS: 3 };
 function oneDecisionSection() {
   const sec = $("oneSec"), box = $("oneBox"); if (!sec || !box) return;
   if (!NHL || !NFW) { sec.hidden = true; return; } sec.hidden = false;
   const won = c => !isNaN(c.price) && c.price ? (c.price > 0 ? c.price / 100 : 100 / -c.price) : 100 / 110;
   const wl = L => { const w = L.filter(c => c.res === true).length, l = L.filter(c => c.res === false).length, p = L.length - w - l, u = L.reduce((s, c) => s + (c.res === true ? won(c) : c.res === false ? -1 : 0), 0); return { w, l, p, u, n: L.length }; };
   const wlTxt = x => x.w + x.l + x.p ? `<b>${x.w}–${x.l}${x.p ? `–${x.p}` : ""}</b> <span class="${x.u >= 0 ? "pos" : "neg"}">${x.w + x.l ? (x.w / (x.w + x.l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${x.u >= 0 ? "pos" : "neg"}">${x.u >= 0 ? "+" : "−"}${Math.abs(x.u).toFixed(1)} u</span>` : `<span class="dim">none yet</span>`;
-  const R = { TOP: [], NEWS: [], BET: [], PASS: [] };
+  const R = { TOP: [], NEWS: [], OLD: [], BET: [], PASS: [] };
   GAMES.filter(g => done(g) && g.vl).forEach(g => odCands(g).forEach(c => { if (c.res === undefined) return; R[oneVerdict(c).tier].push(c); }));
-  const allBets = R.TOP.concat(R.NEWS, R.BET);
+  const allBets = R.TOP.concat(R.NEWS, R.OLD, R.BET);
   const now = Date.now(), weeks = [...new Set(GAMES.map(g => g.w))].filter(w => w != null).sort((a, b) => b - a);
   const sel = fdWeek === "now" ? GAMES.filter(g => !done(g) && (g.s === "in" || (Date.parse(g.d) - now < 8 * 864e5 && Date.parse(g.d) > now - 6 * 36e5)))
     : GAMES.filter(g => g.w === +fdWeek);
   const rows = [];
-  sel.forEach(g => odCands(g).forEach(c => rows.push({ g, c, V: oneVerdict(c) })));
+  sel.forEach(g => odCands(g).map(totShow).forEach(c => rows.push({ g, c, V: oneVerdict(c) })));
   rows.sort((a, b) => OD_ORD[a.V.tier] - OD_ORD[b.V.tier] || a.g.d.localeCompare(b.g.d) || a.c.kind.localeCompare(b.c.kind));
   const allGames = [...new Map(rows.map(r => [r.g.id, r.g])).values()];
   const days = [...new Set(allGames.map(gameDay))].sort();
@@ -6933,7 +6964,7 @@ function oneDecisionSection() {
       ${V.notes.length ? `<dt>Notes</dt><dd>${V.notes.map(n => `<div>⚠ ${n}</div>`).join("")}</dd>` : ""}</dl>`;
   const betLine = r => { const { c, V } = r, t = OD_TIER[V.tier];
     return `<div class="od-bet${isBet(r) ? " is-bet" : ""}">
-      <div class="od-main"><span class="od-v"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span></span><span class="od-pk"><small class="od-lab">${what(c)}</small><b class="od-pick">${c.pick}</b>${isBet(r) ? finalTag(r.g) : ""}</span>
+      <div class="od-main"><span class="od-v"><span class="dec dec-${t[0]}">${V.chip}${V.grade ? ` · ${V.grade}` : ""}</span></span><span class="od-pk"><small class="od-lab">${what(c)}</small><b class="od-pick">${c.pick}</b>${isBet(r) ? finalTag(r.g) : ""}</span>
         <span class="od-num od-ch"><b>${pct(c)}</b><small class="dim">chance</small></span><span class="od-num od-ed">${edgeCell(V)}<small class="dim">vs market</small></span>
         <span class="od-gr">${ckCell(V)}</span><span class="od-res">${resCell(c)}</span></div>
       ${V.notes.length ? `<div class="od-warn">⚠ ${V.notes[0]}${V.notes.length > 1 ? ` <span class="dim">+${V.notes.length - 1} more</span>` : ""}</div>` : ""}
@@ -6945,7 +6976,7 @@ function oneDecisionSection() {
     <tr><th>#</th><th>Game</th><th>Bet</th><th>Pick</th><th>Verdict</th><th>Chance</th><th title="The model's Raw P minus the no-vig market chance">vs market</th><th>Checklist</th>${anyDone ? "<th>Result</th>" : ""}</tr>
     ${ranked.map((r, i) => { const { g, c, V } = r, t = OD_TIER[V.tier];
       return `<tr class="${V.tier === "TOP" ? "strongrow" : V.tier === "PASS" ? "od-pass" : ""}"><td><b>${i + 1}</b></td><td><b>${g.a}</b> @ <b>${g.h}</b><div class="dim">${when(g)}</div></td><td class="dim">${what(c)}</td>
-        <td class="score">${c.pick}</td><td><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span></td><td><b>${pct(c)}</b></td><td>${edgeCell(V)}</td><td>${ckCell(V)}</td>${anyDone ? `<td>${resCell(c)}</td>` : ""}</tr>`; }).join("")}</table></div>`;
+        <td class="score">${c.pick}</td><td><span class="dec dec-${t[0]}">${V.chip}${V.grade ? ` · ${V.grade}` : ""}</span></td><td><b>${pct(c)}</b></td><td>${edgeCell(V)}</td><td>${ckCell(V)}</td>${anyDone ? `<td>${resCell(c)}</td>` : ""}</tr>`; }).join("")}</table></div>`;
   const weekSel = `<label class="fdweek"><span class="label">Week</span><select id="odWeek" aria-label="Week for the one decision table"><option value="now"${fdWeek === "now" ? " selected" : ""}>Now · next 8 days</option>${weeks.map(w => `<option value="${w}"${String(w) === String(fdWeek) ? " selected" : ""}>${weekName(w)}</option>`).join("")}</select></label>`;
   box.innerHTML = `
     <div class="odrec">
@@ -7545,8 +7576,10 @@ function leanCard(g, C) {
     if ((b.D.eh >= b.D.ea) !== isH) flips = true;
     if (nv && ml && ml.edge >= 2) { const e = (b.D.mlH - nv[1]) * 100, s = e >= 0 ? H : A; if (s !== ml.side || Math.abs(e) < 2) flips = true; } });
   const gkDep = unconf && flips;
-  const decision = gkDep ? "GOALIE DEPENDENT" : !ml ? "PASS" : ml.edge >= 4 ? "Good edge" : ml.edge >= 2 ? "Slight lean" : "PASS";
-  return { A, H, T, O, isH, D, fc, P, nv, ml, gap, gapCls: lcClass(gap, LC_GAP), pl, proj, tot, sc, score, grade, unconf, flips, gkDep, decision, regA: fc.L.la, regH: fc.L.lh };
+  // Dec 23: an edge on the team the model projects to lose isn't a "Good edge" (those moneylines went 25–54, −12.1u)
+  const split = !!ml && ml.edge >= 2 && ml.side !== T;
+  const decision = gkDep ? "GOALIE DEPENDENT" : !ml ? "PASS" : split ? "MIXED" : ml.edge >= 4 ? "Good edge" : ml.edge >= 2 ? "Slight lean" : "PASS";
+  return { A, H, T, O, isH, D, fc, P, nv, ml, gap, gapCls: lcClass(gap, LC_GAP), pl, proj, tot, sc, score, grade, unconf, flips, gkDep, split, decision, regA: fc.L.la, regH: fc.L.lh };
 }
 // Season record of the checklist's leans on finished games (closing prices, games before each one only)
 var lcSeasonCache = null;
@@ -7645,13 +7678,15 @@ function totRuleSeason() {
 }
 const totRuleRec = r => { const n = r.w + r.l + r.p; return n ? `${gTag(r.u, n, 0.02)}<b>${r.w}–${r.l}${r.p ? `–${r.p}` : ""}</b> <span class="${r.u >= 0 ? "pos" : "neg"}">${r.w + r.l ? (r.w / (r.w + r.l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${r.u >= 0 ? "pos" : "neg"}">${r.u >= 0 ? "+" : "−"}${Math.abs(r.u).toFixed(1)} u</span>` : `<span class="dim">no finished games yet</span>`; };
 const totGoalieWarn = g => { try { const fc = NFW.card(g).fc; return [fc.GA, fc.GH].some(x => x.status !== "Confirmed") ? "check both starting goalies are confirmed" : ""; } catch { return ""; } };
+// warnings for an upcoming Totals rule bet: goalies not confirmed, and (Dec 23) a price over 6 hours old
+const totWarn = g => [totGoalieWarn(g), !done(g) && g.s !== "in" && priceOld(g) ? "the price is over 6 hours old: check the current odds" : ""].filter(Boolean).join("; ");
 function totRulesTable(games) {
   const S = totRuleSeason(), now = [];
   games.filter(g => !done(g)).forEach(g => { let W; try { const C = NFW.card(g); W = C && emWatchOf(g, C); } catch { return; } const H = totRulesOf(W); if (H.length) now.push({ g, W, H }); });
   return `<h3>Totals rules · over <span class="dim">(Dec 19)</span></h3>
     <div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
     ${TOT_RULES.map(T => `<tr><td><b>${T.name}</b></td><td class="dim">Full game total, over</td><td class="wrap">${T.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${totRuleRec(S[T.id])}</td></tr>`).join("")}</table></div>
-    <p class="sub">${now.length ? `<b>${now.length} game${now.length === 1 ? "" : "s"} pass a totals rule now:</b> ` + now.map(({ g, W, H }) => `<span class="dec dec-BET">BET</span> <b>Over ${W.L}</b> ${fmtOdds(W.P.tot.p[0])} · ${g.a} @ ${g.h} <span class="dim">(${kickText(g)} · ${H.map(T => T.name).join(" · ")}${totGoalieWarn(g) ? ` · ⚠ ${totGoalieWarn(g)}` : ""})</span>`).join("; ") : "No upcoming game passes a totals rule right now."}</p>
+    <p class="sub">${now.length ? `<b>${now.length} game${now.length === 1 ? "" : "s"} pass a totals rule now:</b> ` + now.map(({ g, W, H }) => `<span class="dec dec-BET">BET</span> <b>Over ${W.L}</b> ${fmtOdds(W.P.tot.p[0])} · ${g.a} @ ${g.h} <span class="dim">(${kickText(g)} · ${H.map(T => T.name).join(" · ")}${totWarn(g) ? ` · ⚠ ${totWarn(g)}` : ""})</span>`).join("; ") : "No upcoming game passes a totals rule right now."}</p>
     <p class="dim">Totals tags use their own cutoff: green = +2% or better a bet. These rules were picked from the same games their records come from, so the records are flattered; keep stakes small until new games confirm them.</p>`;
 }
 // §7: venue and opponent-type splits, shrunk toward the team's overall rate: n ÷ (n + 10) × split + 10 ÷ (n + 10) × overall
@@ -7729,15 +7764,17 @@ function emGates(g, C, K, E, SP) {
   const st = ["ml", "pl", "tot"].map(mk => [mk, NFW.status(mk).st]), stOk = st.filter(([, s]) => s === "VALIDATED").length, stProv = st.filter(([, s]) => s === "PROVISIONAL").length;
   const bk = (done(g) ? g.snap?.bk : g.bk) || g.bk || null;
   const nSplit = Math.min(SP.SA.x.n, SP.SH.x.n);
-  const pos = E.S.filter(s => /Standard|High/.test(s.cls) && !/no price/.test(s.cls));
+  // Dec 23: only value on the projected winner (moneyline or puck line) passes; value on the other team or the total is named, not counted
+  const posAll = E.S.filter(s => /Standard|High/.test(s.cls) && !/no price/.test(s.cls)), sd = K.isH ? 1 : 0;
+  const pos = posAll.filter(s => s.key === "margin" ? s.bet && s.bet.side === sd : (s.key === "ml" || s.key === "pl") && s.bet.i === sd), oth = posAll.filter(s => !pos.includes(s));
   return [
     ["Current-season data available", nA >= 10 && nH >= 10, `${g.a} ${nA} games, ${g.h} ${nH}`, "Flag incomplete"],
     ["Starting goalie verified", fc.GA.status === "Confirmed" && fc.GH.status === "Confirmed", `${ndEsc(fc.GA.name)} ${fc.GA.status} · ${ndEsc(fc.GH.name)} ${fc.GH.status}`, K.unconf ? (K.flips ? "Scenario analysis: a backup start flips the pick" : "Scenario analysis: the pick holds with either backup") : "Scenario analysis"],
-    ["Key injuries verified", fc.LA.known && fc.LH.known, fc.LA.known && fc.LH.known ? "injury lists saved for both teams" : "no injury list saved for " + [!fc.LA.known && g.a, !fc.LH.known && g.h].filter(Boolean).join(" and "), "Reduce confidence"],
+    ["Key injuries verified", fc.LA.known && fc.LH.known, fc.LA.known && fc.LH.known ? "injury lists saved for both teams" : "no injury report came through for " + [!fc.LA.known && g.a, !fc.LH.known && g.h].filter(Boolean).join(" and "), "Reduce confidence"],
     ["Odds current", fresh, !P ? "no price" : done(g) ? (P.kind === "pregame" ? "price saved before the game" : "graded at the closing price") : `${P.src}, ${Math.round((Date.now() - Date.parse(P.ts)) / 60e3)} min old`, "Refresh"],
     ["Split sample sufficient", nSplit >= EM_K, `${SP.typeName} ${g.a} road ${SP.SA.x.n} g · ${g.h} home ${SP.SH.x.n} g`, `Shrink toward baseline (done, k = ${EM_K})`],
     ["Independent models agree", SP.agree, `model 5v5 xG vs the checklist's split formula: off by up to ${SP.gap.toFixed(2)} goals (limit 0.30)`, "Investigate disagreement"],
-    ["Positive EV", pos.length > 0, pos.length ? pos.map(s => `${s.pick} ${evTxt(s.ev)}`).join(" · ") : E.best ? `best ${E.best.pick} ${evTxt(E.best.ev)}, no screen passes` : "no price", "Do not qualify"],
+    [`Positive EV on ${K.T}, the projected winner`, pos.length > 0, pos.length ? pos.map(s => `${s.pick} ${evTxt(s.ev)}`).join(" · ") : oth.length ? `none on ${K.T}; value is elsewhere: ${oth.map(s => `${s.pick} ${evTxt(s.ev)}`).join(" · ")}` : E.best ? `best ${E.best.pick} ${evTxt(E.best.ev)}, no screen passes` : "no price", "Do not qualify"],
     ["Probability calibrated", stOk === 3 ? true : stOk + stProv ? null : false, st.map(([mk, s]) => `${NFW.MK[mk]} ${s}`).join(" · "), "Flag unvalidated"],
     ["Settlement rules known", true, "ML and totals include OT/SO (a shootout win counts as one goal); puck line is full game; no regulation-only market is priced", "Do not grade until resolved"],
     ["Original odds saved", !!(bk && bk.Open) || (done(g) && P && P.kind === "pregame"), bk && bk.Open ? "opening line saved" : done(g) && P && P.kind === "pregame" ? "pregame price saved" : "only the closing line", "Prevent historical data loss"]];
@@ -7869,7 +7906,7 @@ function leanSection(g, C) {
     ["Puck-line cover probability / offered price", K.pl ? `${T} ${fmtLine(K.pl.line)}: ${pc1(K.pl.p)} / ${fmtOdds(K.pl.price)}` : "–"], ["Projected total / sportsbook total", K.tot ? `${nd1(K.proj)} / ${K.tot.L}` : nd1(K.proj)],
     ["Over / under model probabilities", K.tot ? `${pc1(K.tot.ov)} / ${pc1(K.tot.un)}` : "–"],
     ["Goalie scenarios consistent?", !K.unconf ? "<b>Yes</b> (both confirmed)" : K.flips ? `<b class="neg">No</b> (a backup start flips it)` : "<b>Pending</b> (holds with either backup, starters not all confirmed)"],
-    ["Final decision", chip(K.decision)], ["Confidence grade", `<b>${K.grade}</b> (${K.score}/100)`]];
+    ["Checklist decision", `${chip(K.decision)}${K.ml && K.ml.edge >= 2 ? ` <b>${K.ml.side} ML</b> ${fmtOdds(K.ml.price)}` : ""}${K.split ? ` <span class="neg">the price edge is on ${K.ml.side}, but the projected winner is ${T}: they disagree, so no lean</span>` : ""}`], [`Confidence grade (for ${T}, the projected winner)`, `<b>${K.grade}</b> (${K.score}/100)`]];
   const box = `<section class="lcwrap"><h3>Lean checklist <button type="button" class="lcprint" onclick="window.print()">Print</button></h3>
     <p class="sub">Your NHL Lean Checklist filled in for this game, for the projected winner <b>${T}</b>. Display only: it doesn't change the Final tab's bet. A lean is a model preference, not a guaranteed winning bet; confirm goalies, odds and settlement rules.</p>
     <div class="avgwrap"><table class="fstats ndtab lctab"><tr><th colspan="2">Final pick worksheet (§13)</th></tr>${ws.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("")}</table></div>
@@ -7907,7 +7944,7 @@ function nhlDeep() {
     [...pane.children].forEach(c => c.hidden = true);
     box = document.createElement("section"); box.id = "nhlDeep";
     box.innerHTML = `<h2>Deep matchup</h2>
-      <p class="sub">The NHL Deep Matchup Analysis Checklist for one game, from games played before it. Each factor is marked ${ndChip("model")} (used by the forecast), ${ndChip("shown")} (here for your judgment, not in the forecast), ${ndChip("partial")} or ${ndChip("no data")} (not collected by the update). The decision (PLAY / PASS) is the framework's own, unchanged.</p>
+      <p class="sub">The NHL Deep Matchup Analysis Checklist for one game, from games played before it. Each factor is marked ${ndChip("model")} (used by the forecast), ${ndChip("shown")} (here for your judgment, not in the forecast), ${ndChip("partial")} or ${ndChip("nodata")} (not collected by the update). The decision (PLAY / PASS) is the framework's own, unchanged.</p>
       <label class="label">Game <select id="ndGame"></select></label><div id="ndBody"></div>`;
     pane.appendChild(box);
     $("ndGame").addEventListener("change", () => { try { localStorage.setItem(KEY + "ndGame", $("ndGame").value); } catch {} nhlDeepRender(); });
@@ -8120,11 +8157,15 @@ function luStatus(g, L) { if (!L || !L.up) return { ok: false, txt: "no lineup y
 // ── Pre-game check: is every goalie and player confirmed, what is still missing, and the news worth knowing ──
 const pgTime = s => { const t = Date.parse(s); return isNaN(t) ? "" : new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" }); };
 const pgKey = n => { const p = String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z\s-]/g, "").trim().split(/\s+/); return p.length > 1 ? p[0][0] + " " + p.slice(1).join(" ") : p[0]; };
+// Is the price of an upcoming game older than the framework's limit (6 hours)? null = no price at all
+function priceOld(g) { const P = NFW.prices(g); return !P ? null : !((Date.now() - Date.parse(P.ts)) / 36e5 <= NFW_RULES.maxAgeH); }
 function pregameOf(g) {
   const R = { wait: [], notes: [], side: {} }, pg = g.pg || {}, of = g.of || {}, lu = g.lu || {};
   ["a", "h"].forEach(s => { const t = g[s], p = pg[s], o = of[s], L = lu[s], set = o ? new Set(o.names.map(pgKey)) : null, E = R.side[s] = {};
     const ids = o ? new Set(o.ids.map(String)) : null, inGoal = !o || !p || (p[0] ? ids.has(String(p[0])) : set.has(pgKey(p[1])));
-    E.goalie = !!(p && p[1] && p[2] === "Confirmed" && inGoal); E.players = !!o;
+    const FC = NFW.card(g)?.fc, used = FC && (s === "a" ? FC.GA : FC.GH), unm = !!(used && p && p[1] && !p[0] && used.status === "Unknown");
+    E.goalie = !!(p && p[1] && p[2] === "Confirmed" && inGoal && !unm); E.players = !!o;
+    if (unm) R.notes.push([1, `${t}: ${p[1]} could not be matched to the goalie stats, so the forecast is using ${used.name}`]);
     if (!E.goalie) R.wait.push(`${t} goalie`); if (!E.players) R.wait.push(`${t} players`);
     if (p && p[1] && !inGoal) R.notes.push([1, `${t}: ${p[1]} was listed to start but is not on the official roster`]);
     (g.gch || []).filter(c => c[0] === s).forEach(c => R.notes.push([1, `${t} goalie changed from ${c[1]} to ${c[2]} (${pgTime(c[3])})`]));
@@ -8134,6 +8175,8 @@ function pregameOf(g) {
     const gtd = [...new Set((L && L.gtd) || [])]; gtd.forEach(n => R.notes.push(o ? [0, `${t}: ${n} was a game-time decision and ${set.has(pgKey(n)) ? "is playing" : "is out"}`] : [1, `${t}: ${n} is a game-time decision`]));
     ((g.ninj && g.ninj[s]) || []).filter(e => Array.isArray(e) && e[3] && Date.parse(g.d) - Date.parse(e[3]) < 36 * 36e5 && !(/day/i.test(e[2]) && gtd.some(n => pgKey(n) === pgKey(e[1]))))
       .forEach(e => R.notes.push([o ? 0 : 1, `${t}: ${e[1]} listed ${e[2]} (${pgTime(e[3])})${o ? ids.has(String(e[0])) ? ", but is dressed tonight" : ", not dressed" : ""}`])); });
+  // Dec 23: a bet isn't final on a missing or old price either
+  if (g.s !== "in") { const old = priceOld(g); if (old == null) R.wait.push("odds"); else if (old) R.wait.push("fresh odds"); }
   R.final = !R.wait.length; return R;
 }
 // Tag beside a pick: final only when both goalies and both official rosters are confirmed (the numbers are recalculated from them)
@@ -8172,9 +8215,9 @@ function lineupBox(g) {
 function glanceCard(g) {
   const o = glanceOf(g); let h = "";
   o.bets.forEach(({ c, V }) => { const t = OD_TIER[V.tier];
-    h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${finalTag(g)}${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
-  o.skip.forEach(({ c }) => { h += `<div class="gl-flag gl-SKIP"><span class="dec dec-PASS">PASS</span> <span class="dim">${c.pick} · home pick with our goalie better (skip rule)</span></div>`; });
-  if (o.tot) h += `<div class="gl-flag gl-BET"><span class="dec dec-BET">TOTALS RULE</span> <b class="gl-pick">Over ${o.tot.W.L}</b>${finalTag(g)} <span class="dim">${o.tot.H.map(T => T.name).join(" · ")}</span>${totGoalieWarn(g) ? `<div class="gl-note">⚠ ${totGoalieWarn(g)}</div>` : ""}</div>`;
+    h += `<div class="gl-flag gl-${t[0]}"><span class="dec dec-${t[0]}">${V.chip}${V.grade ? ` · ${V.grade}` : ""}</span> <b class="gl-pick">${c.pick}</b>${finalTag(g)}${glTag(V)}${V.notes.length ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
+  o.skip.forEach(({ c, V }) => { h += `<div class="gl-flag gl-SKIP"><span class="dec dec-PASS">${V.chip}</span> <span class="dim">${c.pick} · home pick with our goalie better (skip rule)</span>${V.skipOpen ? `<div class="gl-note">⚠ ${V.notes[0]}</div>` : ""}</div>`; });
+  if (o.tot) h += `<div class="gl-flag gl-BET"><span class="dec dec-BET">TOTALS RULE</span> <b class="gl-pick">Over ${o.tot.W.L}</b>${finalTag(g)} <span class="dim">${o.tot.H.map(T => T.name).join(" · ")}</span>${totWarn(g) ? `<div class="gl-note">⚠ ${totWarn(g)}</div>` : ""}</div>`;
   if (o.watch && !o.tot) h += `<div class="gl-flag gl-W"><span class="dec dec-WATCH">👁 WATCH</span> ${glWatchTxt(o.watch)} <span class="dim">· watch only, not a bet</span>${o.watch.out.some(w => w.k === "weakg") && totGoalieWarn(g) ? `<div class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</div>` : ""}</div>`;
   return h ? `<div class="gl-cardflags">${h}</div>` : "";
 }
@@ -8190,15 +8233,15 @@ function glanceStrip() {
   const when = g => g.s === "in" ? `<span class="neg">live</span>` : kickText(g);
   const game = g => `<b>${g.a}</b> @ <b>${g.h}</b> <span class="dim">· ${when(g)}</span>`;
   const betRow = ({ g, c, V }) => { const t = OD_TIER[V.tier];
-    return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${t[1]}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${finalTag(g)}${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
-  const nTop = bets.filter(b => b.V.tier === "TOP").length, nNews = bets.filter(b => b.V.tier === "NEWS").length;
-  const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${tots.length ? ` · <b>${tots.length} totals rule bet${tots.length === 1 ? "" : "s"}</b>` : ""}${watch.length ? ` · <b class="gl-wc">👁 ${watch.length} watch</b>` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
+    return `<li class="gl-row gl-${t[0]}"><span class="dec dec-${t[0]}">${V.chip}${V.grade ? ` · ${V.grade}` : ""}</span><span class="gl-pick">${c.pick}</span>${finalTag(g)}${glTag(V)}<span class="gl-game">${game(g)}</span>${V.notes.length ? `<span class="gl-note">⚠ ${V.notes.join(" · ")}</span>` : ""}</li>`; };
+  const nTop = bets.filter(b => b.V.tier === "TOP").length, nNews = bets.filter(b => b.V.tier === "NEWS").length, nOld = bets.filter(b => b.V.tier === "OLD").length;
+  const head = up.length ? `${nTop ? `<b>${nTop} ★ TOP BET${nTop === 1 ? "" : "S"}</b>` : `<b>No TOP BET</b>`}${nNews ? ` · <b class="gl-warnc">${nNews} waiting on goalies</b>` : ""}${nOld ? ` · <b class="gl-warnc">${nOld} with an old price</b>` : ""}${tots.length ? ` · <b>${tots.length} totals rule bet${tots.length === 1 ? "" : "s"}</b>` : ""}${watch.length ? ` · <b class="gl-wc">👁 ${watch.length} watch</b>` : ""} <span class="dim">· next ${up.length} game${up.length === 1 ? "" : "s"} (live or starting within 30 hours)</span>`
     : `<span class="dim">No games in the next 30 hours.</span>`;
   box.hidden = false;
   box.innerHTML = `<div class="gl-head"><span class="gl-title">At a glance</span><span class="gl-sum">${head}</span></div>
     ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge 0.5+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
-    ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span>${finalTag(g)}<span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totGoalieWarn(g) ? `<span class="gl-note">⚠ ${totGoalieWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
-    ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>`).join(", ")}</p>` : ""}
+    ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span>${finalTag(g)}<span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totWarn(g) ? `<span class="gl-note">⚠ ${totWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
+    ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>${s.V.skipOpen ? ` <span class="gl-note">⚠ check goalies: a backup start could make it a bet</span>` : ""}`).join(", ")}</p>` : ""}
     ${watch.length ? `<details class="gl-watch" open><summary><span class="dec dec-WATCH">👁 WATCH</span> Totals watch: ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W"><span class="dec dec-WATCH">👁 WATCH</span>${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
     <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">Full verdicts on Final decision →</button></p>`;
 }
