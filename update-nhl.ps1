@@ -12,7 +12,7 @@ function Test-Pre($g) { $g.s -eq 'pre' -and ([datetime]$g.d).ToUniversalTime() -
 if (-not $env:GITHUB_ACTIONS -and (Test-Path "$PSScriptRoot\.git")) {
   try {
     git -C "$PSScriptRoot" fetch --quiet --depth 1 origin data
-    if ($LASTEXITCODE -eq 0) { git -C "$PSScriptRoot" checkout FETCH_HEAD -- .; $okSync = $LASTEXITCODE -eq 0; git -C "$PSScriptRoot" reset -q; if ($okSync) { 'Saved history: synced with the cloud' } }
+    if ($LASTEXITCODE -eq 0) { git -C "$PSScriptRoot" checkout FETCH_HEAD -- '*.json'; $okSync = $LASTEXITCODE -eq 0; git -C "$PSScriptRoot" reset -q; if ($okSync) { 'Saved history: synced with the cloud' } }
     else { 'WARNING: could not sync with the cloud, using the history on this PC' }
   } catch { "WARNING: could not sync with the cloud: $($_.Exception.Message)" }
 }
