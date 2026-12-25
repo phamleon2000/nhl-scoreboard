@@ -659,7 +659,7 @@ details.fold[open] > summary { margin-bottom: 8px; }
 .meta .final { border: 0; padding: 0; background: none; display: inline; border-radius: 0; }
 /* Dec 25 consolidated pages */
 .pagekey { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
-.pagekey h2 { font-size: 1.2rem; margin-bottom: 6px; } .pk-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; line-height: 1.5; }
+.pagekey > summary { cursor: pointer; } .pagekey h2 { font-size: 1.2rem; display: inline; } .pagekey[open] > summary { margin-bottom: 6px; } .pk-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; line-height: 1.5; }
 .pk-steps .dec { margin-right: 4px; } .pk-more { margin: 8px 0 0; font-size: .88rem; }
 details.pagefold { margin-top: 12px; } details.pagefold > section { margin-top: 10px; }
 details.pagefold#foldRules { margin-top: 0; }
@@ -8292,11 +8292,12 @@ if (NHL) {
     fin.appendChild(fold("foldSum", "Season records", "how every kind of pick has done this season", secs.slice(1))); }
   if (ab) fin.appendChild(fold("foldAbout", "How it works", "where the numbers come from and how a pick is made", [...ab.children], "about"));
   // a plain-words key at the top of the Bets page
-  const key = document.createElement("section"); key.className = "pagekey";
-  key.innerHTML = `<h2>How to read your bets</h2><ol class="pk-steps">
+  const key = document.createElement("details"); key.className = "pagekey"; let pkOpen = true; try { pkOpen = localStorage.getItem(KEY + "pkclosed") !== "1"; } catch {} key.open = pkOpen;
+  key.addEventListener("toggle", () => { try { localStorage.setItem(KEY + "pkclosed", key.open ? "0" : "1"); } catch {} });
+  key.innerHTML = `<summary><h2>How to read your bets</h2> <span class="dim">· tap to hide or show</span></summary><ol class="pk-steps">
     <li><span class="dec dec-TOP">★ TOP BET</span> <b>is the bet.</b> The puck line pick passed the Rating edge 0.5+ rule.</li>
     <li><span class="dec dec-NEWS">TOP BET · check goalies</span> <b>is the same bet, but wait.</b> Bet it only once both starting goalies are confirmed. <b>FINAL BET ✓</b> on a game card means goalies and lineups are confirmed.</li>
-    <li><span class="dec dec-BET">TOTALS RULE</span> <b>is an over bet</b> from the totals rules (smaller stakes: newer rules).</li>
+    <li><span class="dec dec-BET">BET</span> or <span class="dec dec-BET">TOTALS RULE</span> on an <b>Over</b> <b>is an over bet</b> from the totals rules (smaller stakes: newer rules). In <b>This week's picks</b> every rule bet shows as <span class="dec dec-BET">BET</span>; <b>· A</b> or <b>· B+</b> after it is the puck line grade (A = the xG matchup is on our side too).</li>
     <li><span class="dec dec-WATCH">👁 WATCH</span> and <span class="dec dec-PASS">PASS</span> <b>are not bets.</b> Watch = a totals idea still being tested.</li></ol>
     <p class="dim pk-more">Scroll down for this week's results and every pick. The rules, your own bets, the season records and how it all works are folded at the bottom: tap one to open it.</p>`;
   fin.prepend(key);
