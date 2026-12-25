@@ -661,7 +661,7 @@ details.fold[open] > summary { margin-bottom: 8px; }
 .pagekey { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
 .pagekey > summary { cursor: pointer; } .pagekey h2 { font-size: 1.2rem; display: inline; } .pagekey[open] > summary { margin-bottom: 6px; } .pk-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; line-height: 1.5; }
 .pk-steps .dec { margin-right: 4px; } .pk-more { margin: 8px 0 0; font-size: .88rem; }
-details.pagefold { margin-top: 12px; } details.pagefold > section { margin-top: 10px; }
+details.pagefold { margin-top: 12px; } details.pagefold > section { margin-top: 10px; min-width: 0; overflow-x: auto; }
 details.pagefold#foldRules { margin-top: 0; }
 .game { grid-template-columns: minmax(0, 1fr); align-content: start; } .fwcard { min-width: 0; overflow-x: auto; }
 body.nhl1 .topsort { display: none !important; }
@@ -2314,7 +2314,7 @@ const NFW = NHL ? (() => {
     const extra = dressed ? Object.keys(PLY).filter(id => PLY[id][0] === t && !dressed.has(id) && !seen.has(id)).map(id => [id, PLY[id][1], "Out, not dressed"]) : [];
     (list || []).concat(extra).forEach(e => { if (!Array.isArray(e)) return; let [id, name, st] = e; const p = PLY[String(id)]; if (!p || !/out|reserve|ir|suspen|day/i.test(st)) return;
       if (dressed) { if (dressed.has(String(id))) return; if (/day/i.test(st)) st = "Out, not dressed"; }
-      if (p[5] < cut || p[4] < 10) return;   // already missing for a while (in the numbers), or a depth player
+      if ((done(g) && g.nw && seen.has(String(id)) ? !g.nw.includes(String(id)) : p[5] < cut) || p[4] < 10) return;   // already missing for a while (in the numbers), or a depth player
       const w = /day/i.test(st) ? 0.5 : 1; if (p[2] === "D") sD += w * p[4] / 120; else sF += w * p[4] / 180;
       out.push(`${name} (${p[2]}, ${p[4].toFixed(1)} min, ${st})`); });
     return { known: true, out, sF, sD, fo: 1 - 0.25 * sF - 0.10 * sD, ag: 1 + 0.10 * sF + 0.25 * sD, notes: out };
@@ -2359,18 +2359,18 @@ const NFW = NHL ? (() => {
   const med = arr => median(arr.filter(v => !isNaN(v))), amMed = arr => amMedian(arr);
   const mir = (side, pr, want) => isNaN(pr) ? NaN : side === want ? pr : amMirror(pr);
   function fromBk(bk) { const rows = Object.entries(bk || {}).filter(([k]) => k !== "Open").map(([, a]) => a); if (!rows.length) return null;
-    const sp = half(med(rows.map(a => mxNum(a[0])))), tot = med(rows.map(a => mxNum(a[3])));
+    const sp = plSide(half(med(rows.map(a => mxNum(a[0])))), amMed(rows.map(a => mxNum(a[4]))), amMed(rows.map(a => mxNum(a[5])))), tot = med(rows.map(a => mxNum(a[3])));
     const atS = rows.filter(a => mxNum(a[0]) === sp), atT = rows.filter(a => mxNum(a[3]) === tot);
     return { ml: [amMed(rows.map(a => mxNum(a[4]))), amMed(rows.map(a => mxNum(a[5])))], pl: isNaN(sp) ? null : { sp, p: [amMed(atS.map(a => mxNum(a[2]))), amMed(atS.map(a => mxNum(a[1])))] },
       tot: isNaN(tot) ? null : { L: tot, p: [amMed(atT.map(a => mir(a[6], mxNum(a[7]), "o"))), amMed(atT.map(a => mir(a[6], mxNum(a[7]), "u")))] } }; }
   function prices(g) {
     if (!done(g)) {
       const mc = mxConsensus(mxGame(g), "1");
-      if (mc && !isNaN(mc.mla)) return { kind: "live", ts: MX ? MX.updated : data.updated, src: "Maddux Sports, middle of the books", ml: [mc.mla, mc.mlh],
+      if (mc && !isNaN(mc.mla)) return { kind: "live", ts: mxGame(g)?.at || (MX ? MX.updated : data.updated), src: "Maddux Sports, middle of the books", ml: [mc.mla, mc.mlh],
         pl: mc.sp != null ? { sp: mc.sp, p: [mc.ap, mc.hp] } : null, tot: mc.tot != null ? { L: mc.tot, p: [mc.op, mc.up] } : null };
-      const b = fromBk(g.bk); return b ? { kind: "saved", ts: data.updated, src: "saved sportsbook lines", ...b } : null;
+      const b = fromBk(g.bk); return b ? { kind: "saved", ts: g.bkAt || data.updated, src: "saved sportsbook lines", ...b } : null;
     }
-    const b = g.snap && fromBk(g.snap.bk); if (b && !isNaN(b.ml[0])) return { kind: "pregame", ts: g.snap.at, src: "last price saved before the game", ...b };
+    const b = g.snap && fromBk(g.snap.bk); if (b && !isNaN(b.ml[0])) return { kind: "pregame", ts: g.snap.bkAt || g.snap.at, src: "last price saved before the game", ...b };
     const v = g.vl; if (!v || !v.ml) return null;
     return { kind: "closing", ts: g.d, src: `${v.src} (no pregame price saved: graded at the closing price)`, ml: v.ml, pl: v.pl && v.sp != null ? { sp: v.sp, p: v.pl } : null, tot: v.ou && v.tot != null ? { L: v.tot, p: v.ou } : null };
   }
@@ -4210,13 +4210,15 @@ function mxGame(g) {
   if (!MX || !MX.games) return null;
   return MX.games.find(x => mxAbbrOf(x.a) === g.a && mxAbbrOf(x.h) === g.h && Math.abs(new Date(x.d) - new Date(g.d)) < 12 * 3600e3) || null;
 }
-const mxNum = s => s === "" || s == null ? NaN : /^ev$/i.test(String(s)) ? 100 : parseFloat(s);
+const mxNum = s => s === "" || s == null ? NaN : /^ev(en)?$/i.test(String(s).trim()) ? 100 : parseFloat(s);
 const median = a => { const s = a.filter(x => !isNaN(x)).sort((x, y) => x - y); return s.length ? (s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2) : NaN; };
 // Prices: American odds jump from −100 to +100, so the middle of −101 and +102 is not +0.5. Prices are averaged, taken
 // the middle of and mirrored in "cents from even" (−105 is −5, +102 is +2), then turned back into odds.
 const amC = o => o < 0 ? o + 100 : o - 100, amO = c => isNaN(c) ? NaN : c < 0 ? c - 100 : c + 100;
 const amMedian = a => amO(median(a.filter(x => !isNaN(x)).map(amC)));
 const amMirror = p => isNaN(p) ? NaN : amO(-amC(p) - 20);   // the other side of a 20-cent line: −115 ↔ −105, −130 ↔ +110
+// Dec 25: books split between −1.5 and +1.5 (a near pick'em) have a middle of 0, which isn't a puck line: use the moneyline favorite's side
+const plSide = (sp, mla, mlh) => NHL && Math.abs(sp) < 1 && !isNaN(mla) && !isNaN(mlh) ? (amC(mlh) <= amC(mla) ? -1.5 : 1.5) : sp;
 // Consensus of the books for one period: median home spread and total, with the average price at that number
 function mxConsensus(mg, per) {
   if (!mg) return null;
@@ -4227,14 +4229,15 @@ function mxConsensus(mg, per) {
   if (!rows.length) return null;
   // Middle of the books, rounded to the nearest half point (two books at −3 and −3.5 give −3)
   const hr = x => isNaN(x) ? x : Math.round(x * 2) / 2;
-  const sp = hr(median(rows.map(r => mxNum(r[0])))), tot = hr(median(rows.map(r => mxNum(r[3]))));
-  const avg = list => { const v = list.filter(x => !isNaN(x)); return v.length ? Math.round(amO(v.reduce((s, x) => s + amC(x), 0) / v.length)) : -110; };
+  const mla = amMedian(rows.map(r => mxNum(r[6]))), mlh = amMedian(rows.map(r => mxNum(r[7])));
+  const sp = plSide(hr(median(rows.map(r => mxNum(r[0])))), mla, mlh), tot = hr(median(rows.map(r => mxNum(r[3]))));
+  const avg = list => { const v = list.filter(x => !isNaN(x)); return v.length ? Math.round(amO(v.reduce((s, x) => s + amC(x), 0) / v.length)) : NHL ? NaN : -110; };   // (hockey: no price means no bet, never a made-up −110)
   const atSp = rows.filter(r => mxNum(r[0]) === sp), atTot = rows.filter(r => mxNum(r[3]) === tot);
   // A total quoted as "u-115" prices the under; the other side is taken as the mirror (−105 for −115)
   const side = (r, s) => { const p = mxNum(r[5]); return isNaN(p) ? NaN : r[4] === s ? p : amMirror(p); };
   return { sp: isNaN(sp) ? null : sp, hp: avg(atSp.map(r => mxNum(r[1]))), ap: avg(atSp.map(r => mxNum(r[2]))),
     tot: isNaN(tot) ? null : tot, op: avg(atTot.map(r => side(r, "o"))), up: avg(atTot.map(r => side(r, "u"))),
-    mla: amMedian(rows.map(r => mxNum(r[6]))), mlh: amMedian(rows.map(r => mxNum(r[7]))) };
+    mla, mlh };
 }
 // Hockey: the moneyline every pick goes by. Middle of the books' moneylines (the closing line once started), else the
 // ones saved before the game (snapshot, then ESPN's closing line), with the bookmaker's cut taken out:
@@ -4454,7 +4457,7 @@ function espnOddsMerge(j) {
   // (ESPN is the main source for the full-game line, even with Live Odds.bat running; the Maddux books keep only the
   //  1st- and 2nd-half lines, which ESPN doesn't carry)
   espnLast = j;
-  let moved = 0; const now = Math.floor(Date.now() / 1000);
+  let moved = 0, seen = 0; const now = Math.floor(Date.now() / 1000);
   const num = s => s == null ? "" : String(s).replace(/^[ou]/i, "").trim();
   (j.events || []).forEach(e => { if (e.status.type.state !== "pre") return; const c = e.competitions[0], o = c.odds && c.odds[0]; if (!o) return;
     const g = GAMES.find(x => String(x.id) === String(e.id)); if (!g) return;
@@ -4469,10 +4472,13 @@ function espnOddsMerge(j) {
     let x = mxGame(g); if (!x) { x = { a: an, h: hn, d: e.date, b: {}, open: {}, st: "" }; MX.games.push(x); }
     const old = x.b && x.b.Draftkings && x.b.Draftkings["1"] ? x.b.Draftkings["1"].slice(0, 8).join("|") : "";
     const nb = {}; Object.entries(x.b || {}).forEach(([k, v]) => { const keep = { ...v }; delete keep["1"]; if (Object.keys(keep).length) nb[k] = keep; });
-    nb.Draftkings = { ...(nb.Draftkings || {}), "1": cur }; x.b = nb; x.espn = true;
+    nb.Draftkings = { ...(nb.Draftkings || {}), "1": cur }; x.b = nb; x.espn = true; x.at = new Date().toISOString(); seen++;
     if (open && !(x.open && x.open["1"])) x.open = { ...(x.open || {}), "1": open };
     if (old !== cur.slice(0, 8).join("|")) moved++; });
-  if (moved || espnOddsAt == null) { espnOddsAt = Date.now(); MX.updated = new Date().toISOString(); }
+  // (hockey, Dec 25: each game carries the time its own price was read, x.at, so an unchanged price that was just checked isn't "old",
+  //  and a game ESPN has no price for doesn't look fresh)
+  if (NHL) { if (seen) espnOddsAt = Date.now(); }
+  else if (moved || espnOddsAt == null) { espnOddsAt = Date.now(); MX.updated = new Date().toISOString(); }
   return moved;
 }
 // Live betting splits without the update scripts: Action Network's public-betting feed (one of the sites a browser may
@@ -4546,6 +4552,12 @@ function mergeLive(j) {
   (j.events || []).forEach(e => { const g = GAMES.find(x => String(x.id) === String(e.id)); if (!g) return;
     const c = e.competitions[0], h = c.competitors.find(x => x.homeAway === "home"), a = c.competitors.find(x => x.homeAway === "away"); if (!h || !a) return;
     const st = e.status.type.state; if (st === "pre" && g.s === "pre") return;
+    if (NHL && st === "post" && /POSTPONED|CANCEL/i.test(e.status.type.name || "")) return;   // not played: not a 0–0 result
+    // Dec 25: a game that just ended keeps the price, goalies and injuries it started with until the next data update brings its
+    // saved pregame copy. Without this its bet and grade vanished for some minutes after the final
+    if (NHL && st === "post" && g.s !== "post" && !g.snap) { const P = NFW && NFW.prices(g), bk = g.bk && Object.keys(g.bk).length ? g.bk : null;
+      g.snap = { bk, pg: g.pg, ninj: g.ninj, of: g.of, ms: g.ms, at: data.updated };
+      if (!bk && P && P.pl && P.tot) g.snap.bk = { Draftkings: [P.pl.sp, P.pl.p[1], P.pl.p[0], P.tot.L, P.ml[0], P.ml[1], "o", P.tot.p[0]] }; }
     const before = `${g.s}|${g.hs}|${g.as}`, q = t => toQ((t.linescores || []).map(l => +l.value || 0));
     g.s = st; g.hs = String(h.score ?? g.hs); g.as = String(a.score ?? g.as); g.st = e.status.type.shortDetail || g.st;
     const hq = q(h), aq = q(a); if (hq.length && aq.length) { g.hq = hq; g.aq = aq; }
@@ -4556,6 +4568,7 @@ function mergeLive(j) {
 function liveRedraw() {
   const a = document.activeElement; if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)) { livePending = true; return false; }
   livePending = false; fpCache.clear(); ouSuspCache = null; ouParts = null; Object.keys(dmCache).forEach(k => delete dmCache[k]); if (NFW) NFW.reset(); if (typeof lcSeasonCache !== "undefined") lcSeasonCache = null;
+  if (NHL) { emSeasonCache = emWatchCache = totRuleCache = emBiasCache = null; OD_C.clear(); }   // (season records follow a game that just ended)
   render(); mxSection();
   // the Matchup tab follows the game too (keeping any "All numbers" / section boxes you had open)
   const mp = document.querySelector('.tabpane[data-tab="matchup"]');
@@ -5106,7 +5119,7 @@ function drawLive() {
   const evs = (j.events || []).map(e => {
     const c = e.competitions[0], h = c.competitors.find(x => x.homeAway === "home"), a = c.competitors.find(x => x.homeAway === "away");
     return { e, c, h, a, st: e.status.type.state, g: GAMES.find(x => String(x.id) === String(e.id)) };
-  }).filter(x => !tfOnly || ab(x.a) === tf || ab(x.h) === tf)
+  }).filter(x => !tfOnly || (x.g ? x.g.a === tf || x.g.h === tf : ab(x.a) === tf || ab(x.h) === tf))
     // College with one day chosen (all teams): only that day's games
     .filter(x => !(DAYS && !tf && day) || (x.g ? gameDay(x.g) : dayKey(x.e.date)) === day)
     // College has 50+ games a week: drop games that finished more than 16 hours ago so the live ones stay on top
@@ -5122,11 +5135,11 @@ function drawLive() {
   const keys = new Map(evs.map(x => [x, x.g ? pickKey([x.g, finalPrediction(x.g)], "ats") : { ch: -1, fl: 999, sh: -9 }]));
   evs.sort((x, y) => order[x.st] - order[y.st] || pickCmp(keys.get(x), keys.get(y)) || x.e.date.localeCompare(y.e.date));
   const live = liveAll;   // (every live game, whatever the buttons show)
-  $("liveStatus").innerHTML = `${live ? `<span class="dot"></span><b>${live} live</b> · ` : ""}Week ${j.week?.number ?? ""} · updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
+  $("liveStatus").innerHTML = `${live ? `<span class="dot"></span><b>${live} live</b> · ` : ""}${j.week?.number ? `Week ${j.week.number} · ` : ""}updated ${new Date().toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" })}`;
   const abbr = x => x.team.abbreviation === "JAC" ? "JAX" : x.team.abbreviation === "WAS" ? "WSH" : x.team.abbreviation;
   $("liveTable").innerHTML = `<tr class="hdr"><th>Game</th><th class="g-start">Score</th><th>Clock</th><th>Situation</th><th class="g-start">Live cover %</th><th>Our pick</th><th class="g-start">Spread</th><th>Total</th><th class="g-start">1st half</th><th>2nd half</th></tr>` +
     evs.map(({ e, c, h, a, st, g }) => {
-      const A = abbr(a), H = abbr(h), as = +a.score || 0, hs = +h.score || 0, sit = c.situation || {};
+      const A = g ? g.a : abbr(a), H = g ? g.h : abbr(h), as = +a.score || 0, hs = +h.score || 0, sit = c.situation || {};
       const clock = st === "pre" ? (g ? kickText(g) : fmtKick.format(new Date(e.date))) : e.status.type.shortDetail;
       // Situation: who has the ball, down and distance, red zone
       const poss = sit.possession ? (sit.possession === h.team.id ? H : sit.possession === a.team.id ? A : "") : "";
@@ -6872,7 +6885,7 @@ function rulesSection() {
       ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTag(wl(all))}${wlTxt(wl(all), true)}</td><td>${all.length}</td><td class="g-start">${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].pass)))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
     <h3>Skip these</h3>
     <ul class="dmlist">${RULE_SKIP.map(([a, b, k]) => `<li>${gTagK(k)}<b>${a}</b> <span class="dim">· ${b}</span></li>`).join("")}</ul>
-    <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Only four weeks of games so far, and no betting splits saved yet. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick's real moneyline price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p></details>`;
+    <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Records before Dec 25 were built without any Utah games (a team-name bug), so notes written before then can differ from the live records here. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick’s saved price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p></details>`;
   // the column dropdowns (Sharp money, Bets / money on pick, Result), the same as the Picks tab's tables
   queueMicrotask(applySharpFilter);
   try { oneDecisionSection(); } catch (e) { const b = $("oneBox"); if (b) b.innerHTML = `<p class="dim">The one decision table could not be built: ${e.message}</p>`; }
@@ -6993,7 +7006,7 @@ function oneDecisionSection() {
       <div><span class="dim">Grade B+ · rating only</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets.filter(c => oneVerdict(c).grade === "B+")))}</span></div>
       <div><span class="dim">PASS (skipped)</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(R.PASS))}</span></div>
     </div>
-    ${GT_LEGEND}<details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge 0.5+ rule (46–24, +36.5 units on the puck line through Dec 16 with home picks with our goalie better left out; profitable in every period tested). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge 0.5+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie: 33–16, +28.8 units through Dec 16, against 32–28, +6.6 units when our goalie is better, because the price is better. It uses the projected starters before a game, so check the goalies. Both grades have made money; A was stronger early, but over the last 5 weeks (Nov 12 to Dec 16) they were about even (A 17–12, +5.5 units; B+ 11–8, +5.3 units), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated 0.5+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
+    ${GT_LEGEND}<details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge 0.5+ rule (its season record is in the boxes above, home picks with our goalie better left out). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge 0.5+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie: 33–16, +28.8 units through Dec 16, against 32–28, +6.6 units when our goalie is better, because the price is better. It uses the projected starters before a game, so check the goalies. Both grades have made money; A was stronger early, but over the last 5 weeks (Nov 12 to Dec 16) they were about even (A 17–12, +5.5 units; B+ 11–8, +5.3 units), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated 0.5+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
     ${dayBar}
     <div class="sorter" id="odFilt">${weekSel}<span class="label">Show</span><button type="button" data-od="bets" aria-pressed="${odFilt === "bets"}">Bets only <span class="dim">${nB}</span></button><button type="button" data-od="all" aria-pressed="${odFilt === "all"}">Every pick <span class="dim">${rows.length}</span></button>${resSel}${nT ? `<span class="dim">${nT} TOP BET${nT === 1 ? "" : "S"}</span>` : ""}</div>
     ${top10}

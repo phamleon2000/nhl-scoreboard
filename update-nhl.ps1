@@ -7,6 +7,15 @@ $ErrorActionPreference = 'Stop'
 # A game counts as not started only while ESPN says so AND its kickoff time hasn't passed: ESPN's schedule feed can lag
 # for hours, and pre-game snapshots saved after kickoff held in-game lines and splits (Nov 14: NMSU@MOST, SJSU@AFA, UTAH@ARIZ)
 function Test-Pre($g) { $g.s -eq 'pre' -and ([datetime]$g.d).ToUniversalTime() -gt (Get-Date).ToUniversalTime() }
+# Dec 25: a PC run starts from the cloud's saved history (the "data" branch), so a page published from the PC grades games on
+# the same saved prices and goalies as the cloud's page. The PC's own files had fallen a month behind
+if (-not $env:GITHUB_ACTIONS -and (Test-Path "$PSScriptRoot\.git")) {
+  try {
+    git -C "$PSScriptRoot" fetch --quiet --depth 1 origin data
+    if ($LASTEXITCODE -eq 0) { git -C "$PSScriptRoot" checkout FETCH_HEAD -- .; $okSync = $LASTEXITCODE -eq 0; git -C "$PSScriptRoot" reset -q; if ($okSync) { 'Saved history: synced with the cloud' } }
+    else { 'WARNING: could not sync with the cloud, using the history on this PC' }
+  } catch { "WARNING: could not sync with the cloud: $($_.Exception.Message)" }
+}
 $espn = 'https://site.api.espn.com/apis/site/v2/sports/hockey/nhl'
 $season = 2027   # ESPN names the 2026-27 season 2027
 function Get-Espn($u) { for ($i = 1; $i -le 4; $i++) { try { return Invoke-RestMethod $u -TimeoutSec 30 } catch { if ($i -eq 4) { throw }; Start-Sleep -Milliseconds (700 * $i) } } }
@@ -14,7 +23,10 @@ function Get-Espn($u) { for ($i = 1; $i -le 4; $i++) { try { return Invoke-RestM
 # ── Teams ──
 $tl = Get-Espn "$espn/teams"
 $teams = [ordered]@{}; $teamId = @{}
-foreach ($x in $tl.sports[0].leagues[0].teams.team) { $teams[$x.abbreviation] = @($x.location, $x.name, $x.color); $teamId[$x.abbreviation] = $x.id }
+# (Dec 25: ESPN's schedule can spell a team differently from its team list, UTA / UTAH, which dropped every Utah game all
+#  season. Teams are matched by ESPN's team id, never by the abbreviation)
+$abOf = @{}
+foreach ($x in $tl.sports[0].leagues[0].teams.team) { $teams[$x.abbreviation] = @($x.location, $x.name, $x.color); $teamId[$x.abbreviation] = $x.id; $abOf["$($x.id)"] = $x.abbreviation }
 
 # ── Games: every team's regular-season schedule (ESPN's scoreboard only serves one day at a time) ──
 $byId = [ordered]@{}
@@ -28,17 +40,25 @@ $toEt = { param($d) [TimeZoneInfo]::ConvertTimeFromUtc(([datetime]$d).ToUniversa
 $firstEt = (& $toEt (($byId.Values | ForEach-Object { ([datetime]$_.date).ToUniversalTime() } | Sort-Object | Select-Object -First 1))).Date
 $monday = $firstEt.AddDays(-(([int]$firstEt.DayOfWeek + 6) % 7))
 $scoreOf = { param($c) if ($null -eq $c.score) { '0' } elseif ($c.score.displayValue) { "$($c.score.displayValue)" } else { "$($c.score)" } }
+$dropped = @()
 $games = foreach ($e in $byId.Values) {
   $c = $e.competitions[0]; $h = $c.competitors | Where-Object homeAway -eq 'home'; $a = $c.competitors | Where-Object homeAway -eq 'away'
-  if (-not $h -or -not $a -or -not $teams.Contains($h.team.abbreviation) -or -not $teams.Contains($a.team.abbreviation)) { continue }
+  $ha = $abOf["$($h.team.id)"]; $aa = $abOf["$($a.team.id)"]
+  if (-not $h -or -not $a -or -not $ha -or -not $aa) { $dropped += "$($e.name)"; continue }
+  # A postponed or canceled game reads as "post" 0-0 at ESPN: it isn't a result, so it's left out until it has a new date
+  if ("$($c.status.type.name)" -match 'POSTPONED|CANCEL') { "Left out (not played): $($e.name) $($e.date)"; continue }
   $kick = ([datetime]$e.date).ToUniversalTime()
   [pscustomobject]@{ w = [int][math]::Floor(((& $toEt $kick).Date - $monday).TotalDays / 7) + 1; d = $kick.ToString('yyyy-MM-ddTHH:mmZ')
     s = "$($c.status.type.state)"; st = "$($c.status.type.shortDetail)"
-    h = $h.team.abbreviation; hs = (& $scoreOf $h); a = $a.team.abbreviation; as = (& $scoreOf $a)
+    h = $ha; hs = (& $scoreOf $h); a = $aa; as = (& $scoreOf $a)
     v = "$($c.venue.fullName)"; tv = (@($c.broadcasts | ForEach-Object { $_.media.shortName }) | Where-Object { $_ }) -join '/'; n = [bool]$c.neutralSite
     id = "$($e.id)"; indoor = $true; hq = @(); aq = @() }
 }
-$games = @($games | Sort-Object d)
+$games | Where-Object { $_ -is [string] }
+$games = @($games | Where-Object { $_ -isnot [string] } | Sort-Object d)
+if ($dropped.Count) { "WARNING: $($dropped.Count) games dropped, team not recognized: $(($dropped | Select-Object -First 5) -join '; ')" }
+$noGames = @($teams.Keys | Where-Object { $k = $_; -not ($games | Where-Object { $_.a -eq $k -or $_.h -eq $k } | Select-Object -First 1) })
+if ($noGames.Count) { "WARNING: no games found for: $($noGames -join ', ')" }
 "Games: $($games.Count) ($(@($games | Where-Object s -eq 'post').Count) final), teams: $($teams.Count), weeks: $(($games | Measure-Object w -Maximum).Maximum)"
 function Find-Game($a, $h) { $games | Where-Object { $_.s -eq 'pre' -and $_.a -eq $a -and $_.h -eq $h } | Sort-Object d | Select-Object -First 1 }
 $fullName = @{}; foreach ($k in $teams.Keys) { $fullName["$($teams[$k][0]) $($teams[$k][1])"] = $k }
@@ -87,11 +107,15 @@ try {
     $ko = [DateTimeOffset]::new(([datetime]$x.d).ToUniversalTime()).ToUnixTimeSeconds()
     $g = $games | Where-Object { $_.a -eq $a -and $_.h -eq $h -and [math]::Abs((([datetime]$_.d).ToUniversalTime() - ([datetime]$x.d).ToUniversalTime()).TotalHours) -lt 12 } | Select-Object -First 1
     if (-not $g) { continue }
+    # (even money is +100: the site can write it "EV")
+    foreach ($bk in $x.b.Values) { $r1 = $bk['1']; if ($r1) { foreach ($i in 1, 2, 5, 6, 7) { if ("$($r1[$i])" -match '^ev') { $r1[$i] = '100' } } } }
     $rows = @(); foreach ($bk in $x.b.Values) { $r1 = $bk['1']; if ($r1 -and ((Test-Pre $g) -or ($r1[8] -and $r1[8] -le $ko))) { $rows += , $r1 } }
     $sp = & $median @(foreach ($r1 in $rows) { if ("$($r1[0])" -ne '') { [double]$r1[0] } })
     $tot = & $median @(foreach ($r1 in $rows) { if ("$($r1[3])" -ne '') { [double]$r1[3] } })
     $mla = & $medOdds @(foreach ($r1 in $rows) { if ("$($r1[6])" -match '^[+-]?\d') { [double]$r1[6] } })
     $mlh = & $medOdds @(foreach ($r1 in $rows) { if ("$($r1[7])" -match '^[+-]?\d') { [double]$r1[7] } })
+    # Books split between -1.5 and +1.5 (a near pick'em) have no middle: 0 isn't a puck line, so take the moneyline favorite's side
+    if ($sp -ne $null -and [math]::Abs($sp) -lt 1 -and $mla -ne $null -and $mlh -ne $null) { $sp = if ($mlh -le $mla) { -1.5 } else { 1.5 } }
     # puck-line prices at the middle line, and over / under prices at the middle total (a "u-115" price mirrors to -105 on the over,
     # the other side of a 20-cent line: -130 mirrors to +110)
     $atSp = @($rows | Where-Object { "$($_[0])" -ne '' -and $sp -ne $null -and [double]$_[0] -eq ([math]::Floor($sp * 2 + 0.5) / 2) })
@@ -111,23 +135,34 @@ try {
       if ($bkLines.Count) { $g | Add-Member -NotePropertyName bk -NotePropertyValue $bkLines -Force }
     }
   }
-  $mx | Add-Member -NotePropertyName alias -NotePropertyValue $mxAlias -Force
+  $mx['alias'] = $mxAlias
   [IO.File]::WriteAllText("$PSScriptRoot\maddux-live.js", "window.MADDUX = $(($mx | ConvertTo-Json -Depth 8 -Compress).Replace('</', '<\/'));", (New-Object Text.UTF8Encoding $false))
   "Maddux Sports: $(@($mx.games).Count) games, $matched matched lines"
 } catch { "Maddux Sports odds skipped: $($_.Exception.Message)" }
 
 # ── Pre-game snapshots (picks-history.json), so finished games are graded on what was known before the puck drop ──
 foreach ($g in $soon) {
+  # Dec 25: when one site doesn't answer, keep what the last update saved instead of wiping it (goalies, splits, odds, injuries, rosters)
+  $was = $hist["$($g.id)"]
+  if ($was) { foreach ($k in 'pg', 'ms', 'bk', 'ninj', 'of') { if (-not $g.$k -and $was[$k]) { $g | Add-Member -NotePropertyName $k -NotePropertyValue $was[$k] -Force; if ($k -eq 'bk') { $g | Add-Member -NotePropertyName bkAt -NotePropertyValue $(if ($was['bkAt']) { $was['bkAt'] } else { $was['at'] }) -Force } } } }
   $open = $null; if ($g.bk -and $g.bk['Open']) { $open = "$($g.bk['Open'][0])" }
   $nowSp = if ($mxLine["$($g.id)"]) { "$($mxLine["$($g.id)"][0])" } else { $null }
   # (with the probable goalies and injury list as they stood before the game, for the framework model)
-  if ($g.ms -or $g.bk -or $g.pg) { $hist["$($g.id)"] = [ordered]@{ ms = $g.ms; sp = @($open, $nowSp); bk = $g.bk; pg = $g.pg; ninj = $g.ninj; of = $g.of; at = $now.ToString('o') } }
+  if ($g.ms -or $g.bk -or $g.pg) { $hist["$($g.id)"] = [ordered]@{ ms = $g.ms; sp = @($open, $nowSp); bk = $g.bk; pg = $g.pg; ninj = $g.ninj; of = $g.of; bkAt = $(if ($g.bkAt) { $g.bkAt } else { $now.ToString('o') }); at = $now.ToString('o') } }
 }
 foreach ($g in $games) { if ($g.s -eq 'post' -and $hist["$($g.id)"]) { $g | Add-Member -NotePropertyName snap -NotePropertyValue $hist["$($g.id)"] -Force } }
+# nw (Dec 25): which listed players of a finished game were newly out at the time, i.e. had played in one of their team's last
+# 3 games before it. The page used each player's last game as of today, so long-absent players counted as new in past games
+if ($extra.played) { $tdates = @{}
+  foreach ($g in ($games | Where-Object { $_.x })) { foreach ($t in $g.a, $g.h) { if (-not $tdates[$t]) { $tdates[$t] = [System.Collections.ArrayList]::new() }; [void]$tdates[$t].Add($g.d) } }
+  foreach ($g in ($games | Where-Object { $_.snap -and $_.snap.ninj })) { $nw = @()
+    foreach ($sd in 'a', 'h') { $l3 = @($tdates[$g.$sd] | Where-Object { $_ -lt $g.d } | Select-Object -Last 3); if (-not $l3.Count) { continue }
+      foreach ($e in @($g.snap.ninj.$sd)) { if ($e -and $e[0]) { $lp = $extra.played["$($e[0])"] | Where-Object { $_ -lt $g.d } | Select-Object -Last 1; if ($lp -and $lp -ge $l3[0]) { $nw += "$($e[0])" } } } }
+    $g | Add-Member -NotePropertyName nw -NotePropertyValue $nw -Force } }
 # Games in progress: the sites drop their splits at the puck drop, so carry over the last pre-game ones
 foreach ($g in $games) { $hh = $hist["$($g.id)"]; if ($g.s -eq 'in' -and $hh -and -not $g.ms -and $hh['ms']) { $g | Add-Member -NotePropertyName ms -NotePropertyValue $hh['ms'] -Force } }
 # (and the goalies, injuries and official rosters, so the final bet stays as it was at the puck drop)
-foreach ($g in $games) { $hh = $hist["$($g.id)"]; if ($g.s -eq 'in' -and $hh) { foreach ($k in 'pg', 'ninj', 'of') { if (-not $g.$k -and $hh[$k]) { $g | Add-Member -NotePropertyName $k -NotePropertyValue $hh[$k] -Force } } } }
+foreach ($g in $games) { $hh = $hist["$($g.id)"]; if ($g.s -eq 'in' -and $hh) { foreach ($k in 'pg', 'ninj', 'of', 'bk') { if (-not $g.$k -and $hh[$k]) { $g | Add-Member -NotePropertyName $k -NotePropertyValue $hh[$k] -Force } } } }
 $hist | ConvertTo-Json -Compress -Depth 8 | Set-Content $histPath -Encoding utf8
 
 # ── Lines for grading (lines-history.json): the Maddux line before the game, its closing line once started, otherwise

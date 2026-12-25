@@ -67,6 +67,8 @@ jobs:
             $soon = $false; try { $soon = GameSoon } catch { $soon = $true }
             if ($soon -or ((Get-Date) - $lastRun).TotalHours -ge 6) {
               "=== $((Get-Date).ToUniversalTime().ToString('u'))  update ($(if ($soon) { 'game within 2 hours' } else { '6-hour refresh' }))"
+              # use the newest scripts and page (a run lasts 5.5 hours: without this it kept publishing the old page after a change)
+              try { git fetch --quiet --depth 1 origin main; if ($LASTEXITCODE -eq 0) { git checkout FETCH_HEAD -- .; git reset -q } } catch { "Could not get the newest scripts: $($_.Exception.Message)" }
               try {
                 & ./update-nhl.ps1 *>&1 | Tee-Object last-update.log
                 if (Test-Path 'NHL Scoreboard Mobile.html') { & ./online/publish.ps1 } else { 'The page was not built.' }

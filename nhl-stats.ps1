@@ -27,7 +27,13 @@ function Add-NhlStats($games, $teams) {
   $et = [TimeZoneInfo]::FindSystemTimeZoneById('Eastern Standard Time')
   $etDay = { param($d) [TimeZoneInfo]::ConvertTimeFromUtc(([datetime]$d).ToUniversalTime(), $et).ToString('yyyy-MM-dd') }
   # NHL game ids by Eastern date and teams, from the weekly schedule
-  $nid = @{}; $need = @($games | Where-Object { $_.s -eq 'post' -and -not ($cache["$($_.id)"] -and $cache["$($_.id)"].v -eq $NHL_STATS_VER) })
+  # (Dec 25: a game read minutes after it ended can miss its starting goalies and later scoring corrections. It's read again
+  #  while a starter is missing, and once more when 12 hours have passed since the start)
+  $utc = (Get-Date).ToUniversalTime()
+  $whole = { param($g) $f = $cache["$($g.id)"]; if (-not $f -or $f.v -ne $NHL_STATS_VER) { return $false }
+    foreach ($sd in 0, 1) { if (-not @($f.gk | Where-Object { $_[1] -eq $sd -and $_[4] }).Count) { return $false } }
+    $k = ([datetime]$g.d).ToUniversalTime(); -not ($f.rt -and ([datetime]$f.rt).ToUniversalTime() -lt $k.AddHours(12) -and $utc -ge $k.AddHours(12)) }
+  $nid = @{}; $need = @($games | Where-Object { $_.s -eq 'post' -and -not (& $whole $_) })
   if ($need.Count) {
     $days = @($need | ForEach-Object { & $etDay $_.d } | Sort-Object -Unique); $seen = @{}
     foreach ($day in $days) { if ($seen[$day]) { continue }
@@ -40,7 +46,7 @@ function Add-NhlStats($games, $teams) {
     try {
       $pbp = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/play-by-play"; $box = Get-NhlJson "https://api-web.nhle.com/v1/gamecenter/$id/boxscore"
       $z = { @(0.0, 0.0) }
-      $f = [ordered]@{ v = $NHL_STATS_VER; n = $id; t5 = 0.0; tp = (& $z); x5 = (& $z); xp = (& $z); xs = (& $z); xo = (& $z); g5 = (& $z); gp = (& $z); gs = (& $z); go = (& $z)
+      $f = [ordered]@{ v = $NHL_STATS_VER; rt = $utc.ToString('yyyy-MM-ddTHH:mm:ssZ'); n = $id; t5 = 0.0; tp = (& $z); x5 = (& $z); xp = (& $z); xs = (& $z); xo = (& $z); g5 = (& $z); gp = (& $z); gs = (& $z); go = (& $z)
         en = (& $z); sg = (& $z); hx = (& $z); e1 = (& $z); e2 = (& $z); fa = (& $z); hd = (& $z); pn = (& $z); p1 = (& $z); rg = (& $z); end = "$($box.gameOutcome.lastPeriodType)"; gk = @(); sk = @() }
       # Time in each strength state (regulation): each gap between plays counts toward the state of the earlier play
       $plays = @($pbp.plays | Where-Object { $_.periodDescriptor.number -le 3 -and $_.periodDescriptor.periodType -eq 'REG' })
@@ -86,16 +92,16 @@ function Add-NhlStats($games, $teams) {
         $roster["$k|$(& $plain $full)"] = $p.id; $roster["$k|last|$(& $plain $p.lastName.default)"] = $p.id; $names["$($p.id)"] = @($k, $full, $grp[1]) } } } catch { "roster skipped for ${k}: $($_.Exception.Message)" } }
   $findId = { param($team, $name) $n = & $plain $name; $id = $roster["$team|$n"]; if (-not $id) { $id = $roster["$team|last|$(($n -split ' ')[-1])"] }; $id }
   # Players: games and average minutes this season, from the box scores
-  $pl = @{}; $byDate = $games | Where-Object { $_.s -eq 'post' -and $cache["$($_.id)"] } | Sort-Object d
+  $played = @{}; $pl = @{}; $byDate = $games | Where-Object { $_.s -eq 'post' -and $cache["$($_.id)"] } | Sort-Object d
   $goalies = @{}
   foreach ($g in $byDate) { $f = $cache["$($g.id)"]
-    foreach ($s in $f.sk) { $k = "$($s[0])"; $team = if ($s[1]) { $g.h } else { $g.a }; if (-not $pl[$k]) { $pl[$k] = @($team, "$($s[4])", $s[3], 0, 0.0, '') }
+    foreach ($s in $f.sk) { $k = "$($s[0])"; if (-not $played[$k]) { $played[$k] = [System.Collections.ArrayList]::new() }; [void]$played[$k].Add($g.d); $team = if ($s[1]) { $g.h } else { $g.a }; if (-not $pl[$k]) { $pl[$k] = @($team, "$($s[4])", $s[3], 0, 0.0, '') }
       $pl[$k][0] = $team; $pl[$k][3]++; $pl[$k][4] += [double]$s[2]; $pl[$k][5] = $g.d.Substring(0, 10) }
     foreach ($q in $f.gk) { $goalies["$($q[0])"] = @($(if ($names["$($q[0])"]) { $names["$($q[0])"][1] } else { "$($q[5])" }), $(if ($q[1]) { $g.h } else { $g.a })) } }
   $players = [ordered]@{}; foreach ($k in $pl.Keys) { $v = $pl[$k]; $nm = if ($names[$k]) { $names[$k][1] } else { $v[1] }
     $players[$k] = @($v[0], $nm, $v[2], $v[3], [math]::Round($v[4] / [math]::Max(1, $v[3]), 1), $v[5]) }
   foreach ($k in $names.Keys) { if ($names[$k][2] -eq 'G' -and -not $goalies[$k]) { $goalies[$k] = @($names[$k][1], $names[$k][0]) } }
-  foreach ($g in $games) { $f = $cache["$($g.id)"]; if ($g.s -eq 'post' -and $f) { $x = [ordered]@{}; foreach ($k in $f.Keys) { if ($k -notin 'sk', 'v') { $x[$k] = $f[$k] } }
+  foreach ($g in $games) { $f = $cache["$($g.id)"]; if ($g.s -eq 'post' -and $f) { $x = [ordered]@{}; foreach ($k in $f.Keys) { if ($k -notin 'sk', 'v', 'rt') { $x[$k] = $f[$k] } }
     $x.gk = @($f.gk | ForEach-Object { , @($_[0], $_[1], $_[2], $_[3], $_[4]) }); $g | Add-Member -NotePropertyName x -NotePropertyValue $x -Force } }
   # Probable starters, next three days (DailyFaceoff: Confirmed / Likely; no word yet = Projected)
   $now = (Get-Date).ToUniversalTime(); $pgN = 0
@@ -150,5 +156,5 @@ function Add-NhlStats($games, $teams) {
         if ($oa -or $oh) { $g | Add-Member -NotePropertyName of -NotePropertyValue ([ordered]@{ a = $oa; h = $oh; at = $now.ToString('o') }) -Force; $ofN++ } else { $ofMiss += "$($g.a)@$($g.h)" } } catch { "Official roster skipped for $($g.a)@$($g.h): $($_.Exception.Message)" } } } catch { "Official rosters skipped: $($_.Exception.Message)" }
     "Official rosters: $ofN of $($near.Count) games in the next 3 hours posted$(if ($ofMiss.Count) { "; not yet: $($ofMiss -join ', ')" })" }
   "NHL stats: $(@($games | Where-Object x).Count) games with stats, $pgN with probable goalies, $injN with injury lists, $luN with lineups, $($players.Count) players"
-  return @{ players = $players; goalies = $goalies }
+  return @{ players = $players; goalies = $goalies; played = $played }
 }
