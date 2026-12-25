@@ -657,6 +657,14 @@ details.fold[open] > summary { margin-bottom: 8px; }
 .fwfold:not([open]) > summary .fwtop::after { content: "▸ tap for the forecast details"; display: block; flex-basis: 100%; font-size: .8rem; color: var(--muted); }
 .fwfold[open] > summary { margin-bottom: 6px; }
 .meta .final { border: 0; padding: 0; background: none; display: inline; border-radius: 0; }
+/* Dec 25 consolidated pages */
+.pagekey { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 12px 16px; }
+.pagekey h2 { font-size: 1.2rem; margin-bottom: 6px; } .pk-steps { margin: 0; padding-left: 22px; display: grid; gap: 6px; line-height: 1.5; }
+.pk-steps .dec { margin-right: 4px; } .pk-more { margin: 8px 0 0; font-size: .88rem; }
+details.pagefold { margin-top: 12px; } details.pagefold > section { margin-top: 10px; }
+details.pagefold#foldRules { margin-top: 0; }
+.game { grid-template-columns: minmax(0, 1fr); align-content: start; } .fwcard { min-width: 0; overflow-x: auto; }
+body.nhl1 .topsort { display: none !important; }
 </style>
 
 <main>
@@ -699,7 +707,7 @@ details.fold[open] > summary { margin-bottom: 8px; }
   <!-- GAMES -->
   <div class="tabpane" data-tab="games">
     <div id="stopStrip" style="margin-bottom:-24px"></div>
-    <div class="sorter" style="margin:0 0 -24px"><span class="label">Sort</span><button type="button" data-s="chance">Highest chance first</button><button type="button" data-s="flags">Fewest red flags</button><button type="button" data-s="sharp">Sharp money with us</button><button type="button" data-s="kickoff">Kickoff time</button></div>
+    <div class="sorter topsort" style="margin:0 0 -24px"><span class="label">Sort</span><button type="button" data-s="chance">Highest chance first</button><button type="button" data-s="flags">Fewest red flags</button><button type="button" data-s="sharp">Sharp money with us</button><button type="button" data-s="kickoff">Kickoff time</button></div>
     <section id="liveSec">
       <div class="livehead">
         <h2>Live games</h2>
@@ -713,7 +721,7 @@ details.fold[open] > summary { margin-bottom: 8px; }
       <div class="avgwrap"><table class="ptable" id="liveTable"></table></div>
     </section>
     <h2 class="gameshd">Games</h2>
-    <p class="sub legend">Each game: the score by half and the final, our <b>final pick</b> and over/under with the bet decision, and <b>your pick</b>. The full reasons, flags and every factor are on the <b>Picks</b> tab.</p>
+    <p class="sub legend">Each game: the score by period, the bet flags (★ TOP BET, check goalies, 👁 WATCH), the pre-game check, the forecast and <b>your pick</b>. Every factor for one game is on the <b>Game detail</b> page.</p>
     <div id="strongStrip" style="display:none"></div>
     <div class="sorter" style="margin:-24px 0 -24px"><span class="label">Sort</span><button type="button" data-s="chance">Highest chance first</button><button type="button" data-s="flags">Fewest red flags</button><button type="button" data-s="sharp">Sharp money with us</button><button type="button" data-s="kickoff">Kickoff time</button></div>
     <div class="games" id="games"></div>
@@ -779,7 +787,7 @@ details.fold[open] > summary { margin-bottom: 8px; }
       <div id="wkBox"></div>
     </section>
     <section id="oneSec" hidden>
-      <h2>One decision</h2>
+      <h2>Upcoming picks · one verdict each</h2>
       <p class="sub">Everything on one row: My rules, the Checklist (rating and goalie checks from the Deep matchup), the starting goalies, sharp money and money vs bets, with one verdict per pick.</p>
       <div id="oneBox"></div>
     </section>
@@ -6292,7 +6300,7 @@ const myRow = (g, short, only) => done(g) && !(MY.picks[g.id] && (only !== "ou" 
 function myPaint() {
   document.querySelectorAll(".mypick[data-g]").forEach(el => { const g = GAMES.find(x => String(x.id) === el.dataset.g); if (g) el.innerHTML = (el.classList.contains("sm") ? "" : `<span class="olabel">My pick</span>`) + myInner(g, el.dataset.only, el.classList.contains("sm")); });
   mySection();
-  if (!document.querySelector('.tabpane[data-tab="summary"]').hidden) summarySection();
+  if (!document.querySelector('.tabpane[data-tab="summary"]').hidden || (NHL && ($("foldSum")?.open || $("foldMy")?.open))) summarySection();
   if (!document.querySelector('.tabpane[data-tab="final"]').hidden) rulesSection();
 }
 // Your bankroll under your money rule: your picks in kickoff order (spread before total in the same game), each risking
@@ -8243,7 +8251,7 @@ function glanceStrip() {
     ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span>${finalTag(g)}<span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totWarn(g) ? `<span class="gl-note">⚠ ${totWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>${s.V.skipOpen ? ` <span class="gl-note">⚠ check goalies: a backup start could make it a bet</span>` : ""}`).join(", ")}</p>` : ""}
     ${watch.length ? `<details class="gl-watch" open><summary><span class="dec dec-WATCH">👁 WATCH</span> Totals watch: ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W"><span class="dec dec-WATCH">👁 WATCH</span>${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
-    <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">Full verdicts on Final decision →</button></p>`;
+    <p class="gl-foot"><button type="button" class="linkbtn" data-gl-go="final">${NHL ? "All bets →" : "Full verdicts on Final decision →"}</button></p>`;
 }
 document.addEventListener("click", e => { const b = e.target.closest && e.target.closest("[data-gl-go]"); if (!b) return; const t = document.querySelector(`.tabs button[data-go="${b.dataset.glGo}"]`); if (t) t.click(); });
 // Tabs: Games, Picks, Results, Teams, How it works. The week and team pickers apply to the first three.
@@ -8252,6 +8260,7 @@ if (window.NFL_MOBILE) { const b = document.querySelector('.tabs button[data-go=
 if (window.NFL_MOBILE) { const b = document.querySelector('.tabs button[data-go="about"]'); if (b) b.textContent = "Info"; }
 if (window.NFL_MOBILE) { const b = document.querySelector('.tabs button[data-go="final"]'); if (b) b.textContent = "Final"; }
 function showTab(t) {
+  if (NHL && PAGE_FOLD[t]) { const f = $(PAGE_FOLD[t]); t = "final"; if (f) { f.open = true; queueMicrotask(() => f.scrollIntoView({ block: "start" })); } }
   if (!TABS.includes(t) || (NHL && t === "picks")) t = "games";   // (NHL: the Picks tab is hidden by request)
   document.querySelectorAll(".tabpane").forEach(p => p.hidden = p.dataset.tab !== t);
   document.querySelectorAll(".tabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.go === t)));
@@ -8265,8 +8274,46 @@ function showTab(t) {
   if (t === "teams") updateAvgHint();
 }
 document.querySelectorAll(".tabs button").forEach(b => b.addEventListener("click", () => { showTab(b.dataset.go); scrollTo({ top: 0 }); }));
+// ── Dec 25 consolidation (NHL, user "consolidate pages make easy understanding"): three pages instead of five ──
+//   Bets        = the old Final decision tab, plus (folded) My rules, My bets, Season records (old Summary tab) and How it works
+//   Games       = game cards, live scores and odds (unchanged)
+//   Game detail = the old Deep matchup tab
+// Layout only: the same sections move into folds; no bet logic, rule or record changes.
+const PAGE_FOLD = { summary: "foldSum", about: "foldAbout" };
+if (NHL) {
+  const pane = t => document.querySelector(`.tabpane[data-tab="${t}"]`), btn = t => document.querySelector(`.tabs button[data-go="${t}"]`);
+  const fin = pane("final"), sum = pane("summary"), ab = pane("about");
+  const fold = (id, title, sub, nodes, cls) => { const d = document.createElement("details"); d.className = "fold pagefold" + (cls ? " " + cls : ""); d.id = id;
+    d.innerHTML = `<summary>${title} <span class="dim">· ${sub}</span></summary>`; nodes.forEach(n => d.appendChild(n)); return d; };
+  // My rules: the rule tables and their records, the every-game table and the week-by-week record, folded together
+  const rb = $("ruleBox"), rsec = rb && rb.closest("section");
+  if (rsec) { const d = fold("foldRules", "My rules and records", "what makes a bet, each rule's season record, every game's decision", [...rsec.children]); rsec.appendChild(d); }
+  if (sum) { const secs = [...sum.children]; fin.appendChild(fold("foldMy", "My bets", "the picks you saved under My pick, with your money", secs.slice(0, 1)));
+    fin.appendChild(fold("foldSum", "Season records", "how every kind of pick has done this season", secs.slice(1))); }
+  if (ab) fin.appendChild(fold("foldAbout", "How it works", "where the numbers come from and how a pick is made", [...ab.children], "about"));
+  // a plain-words key at the top of the Bets page
+  const key = document.createElement("section"); key.className = "pagekey";
+  key.innerHTML = `<h2>How to read your bets</h2><ol class="pk-steps">
+    <li><span class="dec dec-TOP">★ TOP BET</span> <b>is the bet.</b> The puck line pick passed the Rating edge 0.5+ rule.</li>
+    <li><span class="dec dec-NEWS">TOP BET · check goalies</span> <b>is the same bet, but wait.</b> Bet it only once both starting goalies are confirmed. <b>FINAL BET ✓</b> on a game card means goalies and lineups are confirmed.</li>
+    <li><span class="dec dec-BET">TOTALS RULE</span> <b>is an over bet</b> from the totals rules (smaller stakes: newer rules).</li>
+    <li><span class="dec dec-WATCH">👁 WATCH</span> and <span class="dec dec-PASS">PASS</span> <b>are not bets.</b> Watch = a totals idea still being tested.</li></ol>
+    <p class="dim pk-more">Scroll down for this week's results and every pick. The rules, your own bets, the season records and how it all works are folded at the bottom: tap one to open it.</p>`;
+  fin.prepend(key);
+  // tabs: Bets first, then Games and Game detail; Summary and How it works now live inside Bets
+  ["summary", "about"].forEach(t => { const b = btn(t); if (b) b.style.display = "none"; });
+  const nav = document.querySelector(".tabs"), bf = btn("final"), bg = btn("games");
+  if (nav && bf && bg) nav.insertBefore(bf, bg);
+  if (bf) bf.textContent = "Bets"; if (bg) bg.textContent = "Games";
+  document.body.classList.add("nhl1");   // hides the Games page's first (duplicate) sort bar
+  const bm = btn("matchup"); if (bm) bm.textContent = window.NFL_MOBILE ? "Detail" : "Game detail";
+
+  // the old Summary content renders when its fold opens (it used to render when its tab opened)
+  document.addEventListener("toggle", e => { const d = e.target; if (d && (d.id === "foldSum" || d.id === "foldMy") && d.open) { try { summarySection(); } catch {} } }, true);
+}
 let startTab = location.hash.slice(1);
 if (!TABS.includes(startTab)) { try { startTab = localStorage.getItem(KEY + "tab"); } catch {} }
+if (NHL && !startTab) startTab = "final";
 showTab(startTab);
 
 // Team averages: points scored (offense) and allowed (defense) per game
