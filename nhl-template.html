@@ -783,7 +783,7 @@ body.nhl1 .topsort { display: none !important; }
   <div class="tabpane" data-tab="final" hidden>
     <section id="wkSec" hidden>
       <h2>This week's picks</h2>
-      <p class="sub">Every bet this week from My rules (puck line) and the totals rules, with results so far. Updates after each game.</p>
+      <p class="sub">Every bet this week from My rules (puck line), with results so far. Updates after each game.</p>
       <div id="wkBox"></div>
     </section>
     <section id="oneSec" hidden>
@@ -2288,7 +2288,11 @@ const NFW = NHL ? (() => {
   const gkKey = n => String(n || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z]/g, "");
   const gkByName = (t, n) => { const k = gkKey(n); return k ? Object.keys(GKN).find(id => GKN[id][1] === t && gkKey(GKN[id][0]) === k) || null : null; };
   function goalieOf(g, side, F) {
-    const t = side ? g.h : g.a, pg = (done(g) ? g.snap?.pg : g.pg) || null, p = pg && pg[side ? "h" : "a"];
+    const t = side ? g.h : g.a, pg = (done(g) ? g.snap?.pg : g.pg) || null;
+    // Dec 27: at a neutral site the goalie page can list the teams the other way round (OTT @ CHI, Dec 20), which gave each team
+    // the other one's goalie. When both named goalies belong to the opposite team, they are swapped back
+    const tm = q => pg && pg[q] && pg[q][0] && GKN[pg[q][0]] ? GKN[pg[q][0]][1] : null, flip = tm("a") === g.h && tm("h") === g.a && g.a !== g.h;
+    const p = pg && pg[(side ? 1 : 0) ^ (flip ? 1 : 0) ? "h" : "a"];
     const recent = (F.starts[t] || []).slice(-10), count = {}; recent.forEach(s => count[s.id] = (count[s.id] || 0) + 1);
     const byStarts = Object.keys(count).sort((x, y) => count[y] - count[x]);
     let id = null, status = "Unknown", src = "";
@@ -2359,7 +2363,10 @@ const NFW = NHL ? (() => {
   const med = arr => median(arr.filter(v => !isNaN(v))), amMed = arr => amMedian(arr);
   const mir = (side, pr, want) => isNaN(pr) ? NaN : side === want ? pr : amMirror(pr);
   function fromBk(bk) { const rows = Object.entries(bk || {}).filter(([k]) => k !== "Open").map(([, a]) => a); if (!rows.length) return null;
-    const sp = plSide(half(med(rows.map(a => mxNum(a[0])))), amMed(rows.map(a => mxNum(a[4]))), amMed(rows.map(a => mxNum(a[5])))), tot = med(rows.map(a => mxNum(a[3])));
+    const sp = plSide(half(med(rows.map(a => mxNum(a[0])))), amMed(rows.map(a => mxNum(a[4]))), amMed(rows.map(a => mxNum(a[5])))),
+      // Dec 25: books split between two totals (6 / 6 / 6.5 / 6.5) gave a line of 6.25 that no book had, so the game lost its total:
+      // rounded to the nearest half goal, like the live odds
+      tot = Math.round(med(rows.map(a => mxNum(a[3]))) * 2) / 2;
     const atS = rows.filter(a => mxNum(a[0]) === sp), atT = rows.filter(a => mxNum(a[3]) === tot);
     return { ml: [amMed(rows.map(a => mxNum(a[4]))), amMed(rows.map(a => mxNum(a[5])))], pl: isNaN(sp) ? null : { sp, p: [amMed(atS.map(a => mxNum(a[2]))), amMed(atS.map(a => mxNum(a[1])))] },
       tot: isNaN(tot) ? null : { L: tot, p: [amMed(atT.map(a => mir(a[6], mxNum(a[7]), "o"))), amMed(atT.map(a => mir(a[6], mxNum(a[7]), "u")))] } }; }
@@ -2534,13 +2541,16 @@ function fwGoalie(g, x, side) { const t = side ? g.h : g.a;
 function nhlCardPick(g) {
   const C = NFW.card(g); if (!C) return `<div class="cardpick"><span class="olabel">Forecast</span><span class="dim">Not enough earlier games to forecast yet (needs 30).</span></div>`;
   const { fc, cands, sel } = C, D = fc.D, fin = done(g), P1 = fc.P1;
-  const shown = ["ml", "pl", "tot"].map(mk => sel[mk]).filter(Boolean).concat(cands.filter(c => c.play && !Object.values(sel).includes(c)));
+  // Dec 25: when a Totals rule bets the over, the card shows that over, not the other side of the same total
+  const TR = totBetsOf(emWatchOf(g, C)), ovr = TR.length ? cands.find(c => c.mk === "tot" && c.side === "Over") : null;
+  const proj = D.ea + D.eh, tp = ovr || sel.tot, lean = tp ? (proj >= tp.line ? "Over" : "Under") : "";
+  const shown = ["ml", "pl", "tot"].map(mk => mk === "tot" && ovr ? ovr : sel[mk]).filter(Boolean).concat(cands.filter(c => c.play && c !== ovr && !Object.values(sel).includes(c)));
   const B = [NFW.forecast(g, { backupA: true }), NFW.forecast(g, { backupH: true })];
   return `<div class="cardpick fwcard"><details class="fwfold"${fin ? "" : " open"}><summary>
     <div class="fwtop"><span class="olabel">Forecast</span><span>expected score (means) <b>${g.a} ${D.ea.toFixed(1)} – ${D.eh.toFixed(1)} ${g.h}</b></span>
       <span class="dim">regulation ${g.a} ${pc1(D.pA)} · tie ${pc1(D.pD)} · ${g.h} ${pc1(D.pH)}</span></div></summary>
     ${shown.length ? `<div class="fbwrap"><table class="fstats fwtab"><tr><th>Market</th><th>Pick</th><th>Raw P</th><th>Market P</th><th>Final P</th><th>Odds</th><th>Fair</th><th>EV</th><th></th></tr>
-      ${shown.map(c => `<tr class="${c.play ? "fwplay" : ""}"><td>${NFW.MK[c.mk].split(" (")[0]}</td><td><b>${c.label}</b></td><td>${pc1(c.raw)}</td><td>${pc1(c.mkt)}</td><td><b>${pc1(c.p)}</b></td><td>${fmtOdds(c.price)}</td><td class="dim">${fmtOdds(c.fair)}</td><td class="${c.ev >= 0 ? "pos" : "neg"}">${evTxt(c.ev)}</td><td>${fwDec(g, c)} ${fwRes(g, c)}</td></tr>`).join("")}</table></div>`
+      ${shown.map(c => `<tr class="${c.play ? "fwplay" : ""}"><td>${NFW.MK[c.mk].split(" (")[0]}</td><td><b>${c.label}</b></td><td>${pc1(c.raw)}</td><td>${pc1(c.mkt)}</td><td><b>${pc1(c.p)}</b></td><td>${fmtOdds(c.price)}</td><td class="dim">${fmtOdds(c.fair)}</td><td class="${c.ev >= 0 ? "pos" : "neg"}">${evTxt(c.ev)}</td><td>${c === ovr ? `<span class="dec dec-BET" title="${TR.map(T => T.name).join("; ")}">TOTALS RULE BET</span>` : fwDec(g, c)} ${fwRes(g, c)}</td></tr>`).join("")}</table></div>${tp && tp.side !== lean && Math.abs(proj - tp.line) >= 0.1 ? `<p class="dim">Projected total ${proj.toFixed(1)} leans ${lean} ${tp.line}. ${ovr ? "The over is a Totals rule bet, not a bet from the projection." : `The ${tp.side} is shown because the odds favor it: the totals model has little or no weight.`}</p>` : ""}`
       : `<p class="dim">No sportsbook price for this game: forecast only (PASS).</p>`}
     <div class="fwline"><span class="olabel">Goalies</span>${fwGoalie(g, fc.GA, 0)} <span class="dim">·</span> ${fwGoalie(g, fc.GH, 1)}</div>
     <div class="fwline"><span class="olabel">Schedule</span><b>${g.a}</b> ${fc.SA.notes.join(", ") || "–"} <span class="dim">·</span> <b>${g.h}</b> ${fc.SH.notes.join(", ") || "–"}</div>
@@ -6604,6 +6614,10 @@ const chasedMove = (sv, mv, team) => sv > 0 && !!mv && mv.toward === team && (mv
 const moveText = (g, mv) => !mv || !mv.pts ? "no move" : `${mv.pts} toward ${mv.toward} (${g.h} ${fmtLine(mv.open)} → ${fmtLine(mv.now)})${mv.thru3 ? ", through 3" : ""}`;
 // NHL (moneyline, graded at the real price): every final pick so far is the favorite; home favorites have made money
 // each week (43–21 at −199 or shorter), away favorites and −200+ favorites haven't, nor have totals
+// Dec 27 recalibration (574 priced games, Utah included). Cutoff raised from 0.5 to 0.6: picks rated 0.5 to 0.6 better went
+// 10–16, −0.6 units (1–9 since the rule was set on Nov 21); 0.6+ went 41–25, +27.1 units (16–6, +11.1 since Nov 21).
+// Totals rules are watch only: 32–28, +0.8 units on games with prices and goalies saved before the start, 3–4 since Dec 19.
+const RATE_MIN = 0.6, TOT_BETS = false;
 const RULES = BB ? [] : NHL ? [
   // (Nov 20: "Home moneyline favorite" removed: 34–43, −18.9 units in the second half of the season; see Skip these)
   // Nov 20: from the Deep Matchup Checklist test (300 finished games): the projected score's winner went 148–74, +21.7 units
@@ -6612,8 +6626,8 @@ const RULES = BB ? [] : NHL ? [
   // 56–15, +19.5% a bet, 95% interval above zero; the goalie edge alone is weaker (+5% a bet, lost in the first half).
   // Nov 21: switched from the moneyline to the puck line (the projected winner's −1.5, graded at the puck line price):
   // rating edge 0.5+ went 43–29, +27.6 units (both halves about +14); the goalie edge alone lost on the puck line (−5.0 units), so it was dropped
-  { id: "hRate", part: "fg", kind: "pl", name: "Rating edge 0.5+ (puck line)", need: ["our pick is the team the projected score has winning",
-    "our team rated 0.5+ better (5-on-5 xG per 60, opponent-adjusted)", "not a home pick with our goalie better"],
+  { id: "hRate", part: "fg", kind: "pl", name: `Rating edge ${RATE_MIN}+ (puck line)`, need: ["our pick is the team the projected score has winning",
+    `our team rated ${RATE_MIN}+ better (5-on-5 xG per 60, opponent-adjusted)`, "not a home pick with our goalie better"],
     test: c => [!!(c.ck && c.ck.projW), !!(c.ck && c.ck.rg), !(c.home && c.ck && c.ck.gk)] },
   // Dec 17 recalibration: home picks with our goalie also better were the weak spot of the rule above: 19–20, −1.0 units
   // (11–8, +3.4 through Nov 11, then 4–5, −1.1 Nov 12–Dec 2 and 4–7, −3.3 since Dec 3), so they're PASS now. Road picks with
@@ -6622,17 +6636,17 @@ const RULES = BB ? [] : NHL ? [
   // OTHER team has the better starting goalie (the odds price the goalie in, so our side's price is better). Through Dec 16:
   // 33–16, +28.8 units (12–4, +10.8 in the last 5 weeks) vs 32–28, +6.6 with our goalie better. Finished games use the
   // goalie who actually started, so that record is a little flattering; before a game it uses the projected starters.
-  { id: "hRateG", part: "fg", kind: "pl", name: "Rating edge 0.5+, their goalie better (puck line)", need: ["our pick is the team the projected score has winning",
-    "our team rated 0.5+ better (5-on-5 xG per 60, opponent-adjusted)", "the other team's starting goalie has the better goals saved above expected"],
+  { id: "hRateG", part: "fg", kind: "pl", name: `Rating edge ${RATE_MIN}+, their goalie better (puck line)`, need: ["our pick is the team the projected score has winning",
+    `our team rated ${RATE_MIN}+ better (5-on-5 xG per 60, opponent-adjusted)`, "the other team's starting goalie has the better goals saved above expected"],
     test: c => [!!(c.ck && c.ck.projW), !!(c.ck && c.ck.rg), !!(c.ck && !c.ck.gk && c.ck.gT && c.ck.gO && c.ck.gT.f !== c.ck.gO.f)] },
   // Dec 19 (user asked to make rules of the green combinations, data through Dec 18): both are subsets of the Rating edge rule,
   // so they add no new bets; they mark its strongest picks. Grade A (rule + 5-on-5 xG matchup) 22–9, +18.2u (+59% a bet);
   // their goalie better at a price of +130 or better 19–8, +22.4u (+83% a bet, most of it before Nov 28: only 6 games since).
-  { id: "hRateA", part: "fg", kind: "pl", name: "Rating edge 0.5+ with the xG matchup (Grade A, puck line)", need: ["our pick is the team the projected score has winning",
-    "our team rated 0.5+ better (5-on-5 xG per 60, opponent-adjusted)", "not a home pick with our goalie better", "the 5-on-5 xG matchup is on our side"],
+  { id: "hRateA", part: "fg", kind: "pl", name: `Rating edge ${RATE_MIN}+ with the xG matchup (Grade A, puck line)`, need: ["our pick is the team the projected score has winning",
+    `our team rated ${RATE_MIN}+ better (5-on-5 xG per 60, opponent-adjusted)`, "not a home pick with our goalie better", "the 5-on-5 xG matchup is on our side"],
     test: c => [!!(c.ck && c.ck.projW), !!(c.ck && c.ck.rg), !(c.home && c.ck && c.ck.gk), !!(c.ck && c.ck.xm != null && c.ck.xm > 0)] },
-  { id: "hRateGP", part: "fg", kind: "pl", name: "Rating edge 0.5+, their goalie better, +130 or better (puck line)", need: ["our pick is the team the projected score has winning",
-    "our team rated 0.5+ better (5-on-5 xG per 60, opponent-adjusted)", "the other team's starting goalie has the better goals saved above expected", "puck line price +130 or better"],
+  { id: "hRateGP", part: "fg", kind: "pl", name: `Rating edge ${RATE_MIN}+, their goalie better, +130 or better (puck line)`, need: ["our pick is the team the projected score has winning",
+    `our team rated ${RATE_MIN}+ better (5-on-5 xG per 60, opponent-adjusted)`, "the other team's starting goalie has the better goals saved above expected", "puck line price +130 or better"],
     test: c => [!!(c.ck && c.ck.projW), !!(c.ck && c.ck.rg), !!(c.ck && !c.ck.gk && c.ck.gT && c.ck.gO && c.ck.gT.f !== c.ck.gO.f), c.price >= 130] },
 ] : CFB ? [
   { id: "cSp", part: "fg", kind: "ats", name: "Spread with sharp money", need: ["sharp money with our pick", "under 60% of bets on our pick", "edge under 3 points"],
@@ -6660,7 +6674,7 @@ const RULE_SKIP = BB ? [] : NHL ? [
   ["Projected winner + better goalie, on the puck line", "−1.5: 43–76, −8.7 units; +1.5: 25–7, +3.6 units (too few to trust)", "r"],
   ["Home moneyline favorites on their own (the old rule, removed Nov 20)", "87–72, −10.2 units at the real prices; 34–43, −18.9 units in the second half of the season", "r"],
   ["Away moneyline favorites", "25–18 but −1.6 units at the real prices", "r"], ["Home favorites at −200 or more", "13–4, only +1.1 units: one loss wipes out several wins", "y"],
-  ["Every over/under", "65–59, −6.4 units at the real prices", "r"], ["Sharp money against our pick", "once betting splits are saved, a pick with sharp money against it is PASS"],
+  ["Every over/under", () => totEvery(), "r"], ["Sharp money against our pick", "once betting splits are saved, a pick with sharp money against it is PASS"],
 ] : CFB ? [
   ["Spread on the model alone (no sharp money)", "197–199 for every final spread pick: a coin flip"], ["SMALL BET spreads", "45% this season"],
   ["Spreads with 60%+ of the public on our side", "3–7"], ["\"Strong\" edges of 3+ points, spread or total", "both under 50%"],
@@ -6700,12 +6714,12 @@ function nhlCk(g, team) {
   // Lean checklist §2 (Nov 21): (our xGF/60 − their xGA/60) − (their xGF/60 − our xGA/60), games before this one only
   const day = NFW.etDay(g), Rt = ndRates(ndGames(team, day)), Ro = ndRates(ndGames(opp, day));
   const xm = [Rt.xgf60, Rt.xga60, Ro.xgf60, Ro.xga60].every(v => v != null && !isNaN(v)) ? (Rt.xgf60 - Ro.xga60) - (Ro.xgf60 - Rt.xga60) : null;
-  return { projW: (D.eh >= D.ea ? g.h : g.a) === team, gap, rg: gap >= 0.5, gk: gT.f < gO.f, gT, gO, xm,
+  return { projW: (D.eh >= D.ea ? g.h : g.a) === team, gap, rg: gap >= RATE_MIN, gk: gT.f < gO.f, gT, gO, xm,
     goalsKnown: ["Confirmed", "Likely", "Backfilled"].includes(gT.status) && ["Confirmed", "Likely", "Backfilled"].includes(gO.status) };
 }
 const ruleHits = c => RULES.filter(R => R.part === c.part && R.kind === c.kind && R.test(c).every(Boolean));
 // Markets with no rule in this league, and why they're PASS
-const NO_RULE = BB ? {} : NHL ? { "fg|ou": "no Totals rule applies, and the model's own total picks are skipped (they lose at the real prices)", "fg|pl": "no puck line rule yet: its own record is building (see the week-by-week record)" } : CFB ? { "h1|ats": "no college rule for 1st-half spreads (46% for BET)", "h2|ou": "2nd-half totals are skipped (39.5%)" }
+const NO_RULE = BB ? {} : NHL ? { "fg|ou": TOT_BETS ? "no Totals rule applies, and the model's own total picks are skipped (they lose at the real prices)" : "totals are watch only since Dec 27: no totals idea has a proven profit", "fg|pl": "no puck line rule yet: its own record is building (see the week-by-week record)" } : CFB ? { "h1|ats": "no college rule for 1st-half spreads (46% for BET)", "h2|ou": "2nd-half totals are skipped (39.5%)" }
   : { "fg|ou": "NFL totals are skipped (44.7% this season)", "h1|ats": "no NFL half rule yet (too few half games)", "h1|ou": "no NFL half rule yet (too few half games)",
       "h2|ats": "no NFL half rule yet (too few half games)", "h2|ou": "no NFL half rule yet (too few half games)" };
 // The final decision for one pick under My rules: BET when it passes a rule, otherwise PASS with what it missed
@@ -6713,11 +6727,15 @@ const NO_RULE = BB ? {} : NHL ? { "fg|ou": "no Totals rule applies, and the mode
 // model's own total pick. Display only: the season records of My rules still grade the model's own picks as before
 function totShow(c) {
   if (!NHL || !NFW || c.kind !== "ou" || c.part !== "fg") return c;
-  try { const C = NFW.card(c.g), W = C && emWatchOf(c.g, C), H = totRulesOf(W); if (!H.length) return c;
+  try { const C = NFW.card(c.g), W = C && emWatchOf(c.g, C), H = totBetsOf(W); if (!H.length) return c;
     const o = C.cands.find(x => x.mk === "tot" && x.side === "Over"), pr = W.P.tot.p[0], t = +c.g.hs + +c.g.as, same = c.fw && c.fw.side === "Over";
     return { ...c, tr: H, pick: `Over ${W.L} ${fmtOdds(pr)}`, line: W.L, price: pr, cover: o ? o.p : null, fw: o || null, sv: same ? c.sv : c.sv ? -c.sv : c.sv, pm: same ? c.pm : null,
       res: done(c.g) ? (t === W.L ? null : t > W.L) : undefined }; } catch { return c; }
 }
+// season record of every total pick (the side the odds favor), worked out from the finished games
+function totEvery() { let w = 0, l = 0, p = 0, u = 0;
+  GAMES.filter(g => done(g) && g.vl).forEach(g => odCands(g).forEach(c => { if (c.kind !== "ou" || c.res === undefined) return; if (c.res === null) p++; else if (c.res) { w++; u += emPay(c.price); } else { l++; u--; } }));
+  return `${w}–${l}${p ? `–${p}` : ""}, ${u >= 0 ? "+" : "−"}${Math.abs(u).toFixed(1)} units at the real prices this season`; }
 function finalRule(c) {
   if (c.tr) return { bet: true, H: c.tr, why: c.tr.map(R => R.name).join(" · ") };
   const H = ruleHits(c); if (H.length) return { bet: true, H, why: H.map(R => R.name).join(" · ") };
@@ -6778,7 +6796,7 @@ function weekPicksSection() {
       try { ruleCands(g).forEach(c => { if (c.kind !== "pl") return; const H = ruleHits(c); if (!H.length) return; let V = null; try { V = oneVerdict(c); } catch {}
         out.push({ g, type: "Puck line", pick: c.pick.replace(/ [+−-]\d+$/, ""), price: c.price, grade: V && V.grade, why: H.map(R => R.name.replace(/ ?\(puck line\)/, "")).join(" · "), keys: H.map(R => "pl:" + R.id), names: H.map(R => R.name.replace(/ ?\(puck line\)/, "")),
           res: c.res, u: c.res === true ? emPay(c.price) : c.res === false ? -1 : 0, warn: !done(g) && V && V.notes.length ? V.notes[0] : "" }); }); } catch {}
-      try { const C = NFW.card(g), W = C && emWatchOf(g, C), H = totRulesOf(W); if (H.length) { const pr = W.P.tot.p[0], t = +g.hs + +g.as, res = done(g) ? (t === W.L ? null : t > W.L) : undefined;
+      try { const C = NFW.card(g), W = C && emWatchOf(g, C), H = totBetsOf(W); if (H.length) { const pr = W.P.tot.p[0], t = +g.hs + +g.as, res = done(g) ? (t === W.L ? null : t > W.L) : undefined;
         out.push({ g, type: "Total", pick: `Over ${W.L}`, price: pr, grade: "", why: H.map(T => T.name).join(" · "), keys: H.map(T => "tot:" + T.name), names: H.map(T => T.name), res, u: res === true ? emPay(pr) : res === false ? -1 : 0, warn: !done(g) ? totWarn(g) : "" }); } } catch {}
     });
     return out; };
@@ -6820,9 +6838,11 @@ function rulesSection() {
   $("ruleTitle").textContent = NBA ? "My rules · NBA" : CBB ? "My rules · College basketball" : NHL ? "My rules · NHL" : CFB ? "My rules · College football" : "My rules · NFL";
   // every finished pick with its final decision: season record per rule, and BET / PASS records week by week
   const candsOf = new Map(), cands = g => { if (!candsOf.has(g.id)) candsOf.set(g.id, ruleCands(g)); return candsOf.get(g.id); };
-  const rec = {}, all = [], byWeek = {};
+  const rec = {}, all = [], totAll = [], byWeek = {};
   GAMES.filter(g => done(g) && g.vl).forEach(g => cands(g).forEach(c => { if (c.res === undefined) return; const H = ruleHits(c), W = byWeek[g.w] = byWeek[g.w] || { bet: [], pass: [], k: {} }; (W.k[c.kind] = W.k[c.kind] || []).push(c);
-    (H.length ? W.bet : W.pass).push(c); if (!H.length) return;
+    // Dec 25: a Totals rule over counts as a BET here too. Before, those games were counted as skipped, often on the under
+    const s = totShow(c); if (s.tr) totAll.push(s);
+    (H.length || s.tr ? W.bet : W.pass).push(s); if (!H.length) return;
     H.forEach(R => (rec[R.id] = rec[R.id] || []).push(c)); all.push(c); }));
   // units: 1 unit a pick, at −110 (hockey: at the moneyline's real price)
   const won = c => NHL && !isNaN(c.price) ? (c.price > 0 ? c.price / 100 : 100 / -c.price) : 100 / 110;
@@ -6866,7 +6886,7 @@ function rulesSection() {
   box.innerHTML = `
     ${GT_LEGEND}<div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
       ${RULES.map(R => `<tr><td><b>${R.name}</b></td><td class="dim">${what(R)}</td><td class="wrap">${R.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${st(rec[R.id])}</td></tr>`).join("")}
-      ${RULES.length ? "" : `<tr><td colspan="4" class="dim wrap">No rules yet. They're built from this league's own records once enough games are graded with saved betting splits (see the Summary tab); until then every pick is PASS.</td></tr>`}<tr class="srtotal"><td><b>All rule plays</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(all)}</td></tr></table></div>
+      ${RULES.length ? "" : `<tr><td colspan="4" class="dim wrap">No rules yet. They're built from this league's own records once enough games are graded with saved betting splits (see the Summary tab); until then every pick is PASS.</td></tr>`}<tr class="srtotal"><td><b>${NHL ? "All puck line rule plays" : "All rule plays"}</b></td><td></td><td class="dim wrap">each pick counted once</td><td class="g-start">${st(all)}</td></tr></table></div>
     ${NHL && NFW ? (() => { try { return mlRulesTable(rec, all, games); } catch (e) { return `<p class="dim">Moneyline table unavailable: ${e.message}</p>`; } })() : ""}
     ${NHL && NFW ? (() => { try { return totRulesTable(games.map(x => x.g)); } catch (e) { return `<p class="dim">Totals rules unavailable: ${e.message}</p>`; } })() : ""}
     <details class="fold" id="foldFd"${FOLD.foldFd ? " open" : ""}><summary id="fdHead">Final decision · every game <span class="dim">· ${nBet} BET of ${nPick} picks · tap to show</span></summary>
@@ -6879,12 +6899,12 @@ function rulesSection() {
     </details>
     <details class="fold" id="foldWk"${FOLD.foldWk ? " open" : ""}><summary>Week-by-week record and skip list <span class="dim">· tap to show</span></summary>
     <h3>Final decision record · week by week</h3>
-    <p class="sub">Every finished pick graded: BET = the picks that passed My rules (what you'd have bet), PASS = the picks you skipped, to check the rules are skipping the right ones. Tap a week to show its games above.</p>
-    <div class="avgwrap"><table class="ptable" id="fdWeeks"><tr><th>Week</th><th class="g-start">BET record</th><th>BET picks</th><th class="g-start">PASS picks (skipped)</th><th class="g-start">BET season so far</th>${NHL ? `<th class="g-start">Moneyline (every pick)</th><th>Puck line (every pick)</th><th>Total (every pick)</th>` : ""}</tr>
+    <p class="sub">Every finished pick graded: BET = the picks that passed My rules${NHL && TOT_BETS ? " or a Totals rule" : ""} (what you'd have bet), PASS = the picks you skipped, to check the rules are skipping the right ones. Tap a week to show its games above.</p>
+    <div class="avgwrap"><table class="ptable" id="fdWeeks"><tr><th>Week</th><th class="g-start">BET record</th><th>BET picks</th><th class="g-start">PASS picks (skipped)</th><th class="g-start">BET season so far</th>${NHL ? `<th class="g-start">Moneyline (every pick)</th><th>Puck line (every pick)</th><th title="The side the odds favor (or the model's side when it has weight), not the Totals rules">Total (every pick)</th>` : ""}</tr>
       ${weekRows || `<tr><td colspan="5" class="dim">No finished games yet.</td></tr>`}
-      ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTag(wl(all))}${wlTxt(wl(all), true)}</td><td>${all.length}</td><td class="g-start">${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].pass)))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
+      ${doneWeeks.length ? `<tr class="srtotal"><td><b>Season</b></td><td class="g-start">${wlTag(wl(all.concat(totAll)))}${wlTxt(wl(all.concat(totAll)), true)}</td><td>${all.length + totAll.length}</td><td class="g-start">${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].pass)))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].pass)), true)}</td><td class="g-start"></td>${NHL ? ["ats", "pl", "ou"].map((k, i) => `<td${i ? "" : " class=\"g-start\""}>${wlTag(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])))}${wlTxt(wl(doneWeeks.flatMap(w => byWeek[w].k[k] || [])), true)}</td>`).join("") : ""}</tr>` : ""}</table></div>
     <h3>Skip these</h3>
-    <ul class="dmlist">${RULE_SKIP.map(([a, b, k]) => `<li>${gTagK(k)}<b>${a}</b> <span class="dim">· ${b}</span></li>`).join("")}</ul>
+    <ul class="dmlist">${RULE_SKIP.map(([a, b, k]) => `<li>${gTagK(k)}<b>${a}</b> <span class="dim">· ${typeof b === "function" ? b() : b}</span></li>`).join("")}</ul>
     <p class="dim">The rules come from this season's records (the Summary tab), so these records are flattered: they're the games the rules were drawn from. ${NHL ? "Records before Dec 25 were built without any Utah games (a team-name bug), so notes written before then can differ from the live records here. Our model rates these favorites below their price, so the profit comes from results, not from our numbers: check it week by week. Units at each pick’s saved price." : "Sharp-money and half-line records only start in mid-October. Units at −110."}</p></details>`;
   // the column dropdowns (Sharp money, Bets / money on pick, Result), the same as the Picks tab's tables
   queueMicrotask(applySharpFilter);
@@ -6944,8 +6964,8 @@ function oneDecisionSection() {
   const wl = L => { const w = L.filter(c => c.res === true).length, l = L.filter(c => c.res === false).length, p = L.length - w - l, u = L.reduce((s, c) => s + (c.res === true ? won(c) : c.res === false ? -1 : 0), 0); return { w, l, p, u, n: L.length }; };
   const wlTxt = x => x.w + x.l + x.p ? `<b>${x.w}–${x.l}${x.p ? `–${x.p}` : ""}</b> <span class="${x.u >= 0 ? "pos" : "neg"}">${x.w + x.l ? (x.w / (x.w + x.l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${x.u >= 0 ? "pos" : "neg"}">${x.u >= 0 ? "+" : "−"}${Math.abs(x.u).toFixed(1)} u</span>` : `<span class="dim">none yet</span>`;
   const R = { TOP: [], NEWS: [], OLD: [], BET: [], PASS: [] };
-  GAMES.filter(g => done(g) && g.vl).forEach(g => odCands(g).forEach(c => { if (c.res === undefined) return; R[oneVerdict(c).tier].push(c); }));
-  const allBets = R.TOP.concat(R.NEWS, R.OLD, R.BET);
+  GAMES.filter(g => done(g) && g.vl).forEach(g => odCands(g).map(totShow).forEach(c => { if (c.res === undefined) return; R[oneVerdict(c).tier].push(c); }));
+  const allB = R.TOP.concat(R.NEWS, R.OLD, R.BET), allBets = allB.filter(c => !c.tr), totBets = allB.filter(c => c.tr);
   const now = Date.now(), weeks = [...new Set(GAMES.map(g => g.w))].filter(w => w != null).sort((a, b) => b - a);
   const sel = fdWeek === "now" ? GAMES.filter(g => !done(g) && (g.s === "in" || (Date.parse(g.d) - now < 8 * 864e5 && Date.parse(g.d) > now - 6 * 36e5)))
     : GAMES.filter(g => g.w === +fdWeek);
@@ -6977,7 +6997,7 @@ function oneDecisionSection() {
   const pct = c => c.cover != null ? Math.round(c.cover * 100) + "%" : "–";
   const detail = ({ c, V }) => `<dl class="od-dl">
       <dt>My rules</dt><dd>${V.F.bet ? `<span class="pos">📘 ${V.F.H.map(R => R.name).join(" · ")}</span>` : `<span class="dim">${V.F.why}</span>`}</dd>
-      <dt>Checklist</dt><dd>${ckCell(V)}${V.x ? ` <span class="dim">· rating ${V.x.gap >= 0 ? "+" : "−"}${Math.abs(V.x.gap).toFixed(2)} (needs +0.50) · goalie ×${V.x.gT.f.toFixed(2)} vs ×${V.x.gO.f.toFixed(2)} (lower is better) · projected ${V.x.projW ? "winner" : "loser"}</span>` : ""}${V.fw ? `<br><span class="dim">Raw P ${pc1(V.fw.raw)} vs market ${pc1(V.fw.mkt)} · Final P ${pc1(V.fw.p)} · EV ${evTxt(V.fw.ev)} · framework ${V.fw.play ? `PLAY ${V.fw.grade}` : "PASS"}</span>` : ""}</dd>
+      <dt>Checklist</dt><dd>${ckCell(V)}${V.x ? ` <span class="dim">· rating ${V.x.gap >= 0 ? "+" : "−"}${Math.abs(V.x.gap).toFixed(2)} (needs +${RATE_MIN.toFixed(2)}) · goalie ×${V.x.gT.f.toFixed(2)} vs ×${V.x.gO.f.toFixed(2)} (lower is better) · projected ${V.x.projW ? "winner" : "loser"}</span>` : ""}${V.fw ? `<br><span class="dim">Raw P ${pc1(V.fw.raw)} vs market ${pc1(V.fw.mkt)} · Final P ${pc1(V.fw.p)} · EV ${evTxt(V.fw.ev)} · framework ${V.fw.play ? `PLAY ${V.fw.grade}` : "PASS"}</span>` : ""}</dd>
       <dt>Goalies</dt><dd>${goalCell(V)}</dd>
       <dt>Sharp money</dt><dd>${sharpChip(c.sv)}</dd>
       <dt title="Money % minus bets % on the pick">Money − bets</dt><dd>${gapCell(V)}</dd>
@@ -7001,12 +7021,13 @@ function oneDecisionSection() {
   const weekSel = `<label class="fdweek"><span class="label">Week</span><select id="odWeek" aria-label="Week for the one decision table"><option value="now"${fdWeek === "now" ? " selected" : ""}>Now · next 8 days</option>${weeks.map(w => `<option value="${w}"${String(w) === String(fdWeek) ? " selected" : ""}>${weekName(w)}</option>`).join("")}</select></label>`;
   box.innerHTML = `
     <div class="odrec">
-      <div><span class="dim">★ TOP BET · rating edge 0.5+, puck line</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets))}</span></div>
+      <div><span class="dim">★ TOP BET · rating edge ${RATE_MIN}+, puck line</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets))}</span></div>
       <div><span class="dim">Grade A · + xG matchup</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets.filter(c => oneVerdict(c).grade === "A")))}</span></div>
       <div><span class="dim">Grade B+ · rating only</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(allBets.filter(c => oneVerdict(c).grade === "B+")))}</span></div>
+      ${TOT_BETS ? `<div><span class="dim">Totals rules · over</span><span>${(x => gTag(x.u, x.n, 0.02) + wlTxt(x))(wl(totBets))}</span></div>` : ""}
       <div><span class="dim">PASS (skipped)</span><span>${(x => gTag(x.u, x.n) + wlTxt(x))(wl(R.PASS))}</span></div>
     </div>
-    ${GT_LEGEND}<details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge 0.5+ rule (its season record is in the boxes above, home picks with our goalie better left out). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge 0.5+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie: 33–16, +28.8 units through Dec 16, against 32–28, +6.6 units when our goalie is better, because the price is better. It uses the projected starters before a game, so check the goalies. Both grades have made money; A was stronger early, but over the last 5 weeks (Nov 12 to Dec 16) they were about even (A 17–12, +5.5 units; B+ 11–8, +5.3 units), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated 0.5+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
+    ${GT_LEGEND}<details class="od-how"><summary>How to read the verdicts</summary><p class="sub">Every pick here is a <b>puck line</b> bet: the projected winner at −1.5 (or +1.5 when it's the underdog), at the puck line price shown. <span class="dec dec-TOP">★ TOP BET</span> = the Rating edge ${RATE_MIN}+ rule (its season record is in the boxes above, home picks with our goalie better left out). <span class="dec dec-NEWS">TOP BET · check goalies</span> is the same rule before the starting goalies are confirmed: check the starters first. <b>Grade</b> (from your Lean checklist): <b>A</b> = the 5-on-5 xG matchup (§2) is also on our side, <b>B+</b> = rating edge only. Home picks where our goalie is also better are PASS since Dec 17 (19–20, −1.0 units); road picks with our goalie better still count. <b>Their goalie better</b> (the Rating edge ${RATE_MIN}+, their goalie better rule, added Dec 17) = the same pick when the other team has the better starting goalie, because the price is better. It uses the projected starters before a game, so check the goalies. Grade A has not beaten B+ this season (see the boxes above), so bet them the same size. PASS = skip. A −1.5 favorite has to win by 2+, so it loses more often than the moneyline but pays more. <b>Checklist</b> = the two Deep matchup checklist factors that held up in testing (300 finished games): <b>rating</b> = our team rated ${RATE_MIN}+ better (§1), <b>goalie</b> = our starter has the better goals saved above expected (§3). With either one the projected winner went 148–74, +21.7 units; with neither 38–40, −12.3 units. <b>vs market</b> = Raw P minus the market's chance. The ⚠ notes are warnings, not vetoes. Season records above are graded like My rules (the puck line at its real price), on the games the rules were drawn from, so they flatter the rules.</p></details>
     ${dayBar}
     <div class="sorter" id="odFilt">${weekSel}<span class="label">Show</span><button type="button" data-od="bets" aria-pressed="${odFilt === "bets"}">Bets only <span class="dim">${nB}</span></button><button type="button" data-od="all" aria-pressed="${odFilt === "all"}">Every pick <span class="dim">${rows.length}</span></button>${resSel}${nT ? `<span class="dim">${nT} TOP BET${nT === 1 ? "" : "S"}</span>` : ""}</div>
     ${top10}
@@ -7674,6 +7695,7 @@ function emWatchSeason() {
   const R = {}, add = (k, per, win, u) => { const o = R[k] || (R[k] = {}), r = o[per] || (o[per] = { w: 0, l: 0, p: 0, u: 0 }); win == null ? r.p++ : win ? r.w++ : r.l++; r.u += u; };
   GAMES.filter(x => done(x) && x.x).forEach(x => { let C, W; try { C = NFW.card(x); if (!C) return; W = emWatchOf(x, C); } catch { return; } if (!W) return;
     const t = +x.hs + +x.as, per = NFW.etDay(x) >= EM_WATCH_FROM ? "new" : "test";
+    if (W.underWarn) { const win = t === W.L ? null : t < W.L; add("under65", "all", win, win == null ? 0 : win ? emPay(W.P.tot.p[1]) : -1); }
     W.out.forEach(w => { const win = t === W.L ? null : (t > W.L) === (w.side === "Over"), pr = W.P.tot.p[w.side === "Over" ? 0 : 1]; add(w.k, per, win, win == null ? 0 : win ? emPay(pr) : -1); }); });
   return (emWatchCache = R);
 }
@@ -7687,14 +7709,15 @@ const TOT_RULES = [
   { id: "tPrW", name: "Over at −120 or better + both goalies weak", keys: ["price", "weakg"], need: ["over priced −120 or better", "both starting goalies weak (bottom third)"] },
   { id: "tPrHiW", name: "Over at −120 or better, 6.5+ line, both goalies weak", keys: ["price", "hi", "weakg"], need: ["over priced −120 or better", "line 6.5 or higher", "both starting goalies weak (bottom third)"] },
 ];
+const totBetsOf = W => TOT_BETS ? totRulesOf(W) : [];   // the Totals rules that are real bets right now
 const totRulesOf = W => !W ? [] : TOT_RULES.filter(T => T.keys.every(k => W.out.some(w => w.k === k && w.side === "Over")));
 var totRuleCache = null;
 function totRuleSeason() {
   if (totRuleCache) return totRuleCache;
-  const R = {}; TOT_RULES.forEach(T => R[T.id] = { w: 0, l: 0, p: 0, u: 0 });
+  const R = { one: { w: 0, l: 0, p: 0, u: 0 } }; TOT_RULES.forEach(T => R[T.id] = { w: 0, l: 0, p: 0, u: 0 });
   GAMES.filter(x => done(x) && x.x).forEach(x => { let C, W; try { C = NFW.card(x); if (!C) return; W = emWatchOf(x, C); } catch { return; } if (!W) return;
     const t = +x.hs + +x.as, win = t === W.L ? null : t > W.L, u = win == null ? 0 : win ? emPay(W.P.tot.p[0]) : -1;
-    totRulesOf(W).forEach(T => { const r = R[T.id]; win == null ? r.p++ : win ? r.w++ : r.l++; r.u += u; }); });
+    const H = totRulesOf(W); (H.length ? [R.one] : []).concat(H.map(T => R[T.id])).forEach(r => { win == null ? r.p++ : win ? r.w++ : r.l++; r.u += u; }); });
   return (totRuleCache = R);
 }
 const totRuleRec = r => { const n = r.w + r.l + r.p; return n ? `${gTag(r.u, n, 0.02)}<b>${r.w}–${r.l}${r.p ? `–${r.p}` : ""}</b> <span class="${r.u >= 0 ? "pos" : "neg"}">${r.w + r.l ? (r.w / (r.w + r.l) * 100).toFixed(1) + "%" : "–"}</span> · <span class="${r.u >= 0 ? "pos" : "neg"}">${r.u >= 0 ? "+" : "−"}${Math.abs(r.u).toFixed(1)} u</span>` : `<span class="dim">no finished games yet</span>`; };
@@ -7702,13 +7725,14 @@ const totGoalieWarn = g => { try { const fc = NFW.card(g).fc; return [fc.GA, fc.
 // warnings for an upcoming Totals rule bet: goalies not confirmed, and (Dec 23) a price over 6 hours old
 const totWarn = g => [totGoalieWarn(g), !done(g) && g.s !== "in" && priceOld(g) ? "the price is over 6 hours old: check the current odds" : ""].filter(Boolean).join("; ");
 function totRulesTable(games) {
-  const S = totRuleSeason(), now = [];
+  const S = totRuleSeason(), one = S.one, now = [];
   games.filter(g => !done(g)).forEach(g => { let W; try { const C = NFW.card(g); W = C && emWatchOf(g, C); } catch { return; } const H = totRulesOf(W); if (H.length) now.push({ g, W, H }); });
-  return `<h3>Totals rules · over <span class="dim">(Dec 19)</span></h3>
+  return `<h3>Totals rules · over <span class="dim">${TOT_BETS ? "(Dec 19)" : "(watch only since Dec 27, not bets)"}</span></h3>
     <div class="avgwrap"><table class="ptable"><tr><th>Rule</th><th>Bet</th><th>Needs every one of</th><th class="g-start">Season record</th></tr>
-    ${TOT_RULES.map(T => `<tr><td><b>${T.name}</b></td><td class="dim">Full game total, over</td><td class="wrap">${T.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${totRuleRec(S[T.id])}</td></tr>`).join("")}</table></div>
-    <p class="sub">${now.length ? `<b>${now.length} game${now.length === 1 ? "" : "s"} pass a totals rule now:</b> ` + now.map(({ g, W, H }) => `<span class="dec dec-BET">BET</span> <b>Over ${W.L}</b> ${fmtOdds(W.P.tot.p[0])} · ${g.a} @ ${g.h} <span class="dim">(${kickText(g)} · ${H.map(T => T.name).join(" · ")}${totWarn(g) ? ` · ⚠ ${totWarn(g)}` : ""})</span>`).join("; ") : "No upcoming game passes a totals rule right now."}</p>
-    <p class="dim">Totals tags use their own cutoff: green = +2% or better a bet. These rules were picked from the same games their records come from, so the records are flattered; keep stakes small until new games confirm them.</p>`;
+    ${TOT_RULES.map(T => `<tr><td><b>${T.name}</b></td><td class="dim">Full game total, over</td><td class="wrap">${T.need.map(n => `✓ ${n}`).join("<br>")}</td><td class="g-start">${totRuleRec(S[T.id])}</td></tr>`).join("")}
+    <tr class="srtotal"><td><b>All totals rule plays</b></td><td></td><td class="dim wrap">each game counted once (one game can pass two or three rules)</td><td class="g-start">${totRuleRec(one)}</td></tr></table></div>
+    <p class="sub">${now.length ? `<b>${now.length} game${now.length === 1 ? "" : "s"} pass a totals rule now:</b> ` + now.map(({ g, W, H }) => `<span class="dec dec-${TOT_BETS ? "BET" : "WATCH"}">${TOT_BETS ? "BET" : "👁 WATCH"}</span> <b>Over ${W.L}</b> ${fmtOdds(W.P.tot.p[0])} · ${g.a} @ ${g.h} <span class="dim">(${kickText(g)} · ${H.map(T => T.name).join(" · ")}${totWarn(g) ? ` · ⚠ ${totWarn(g)}` : ""})</span>`).join("; ") : "No upcoming game passes a totals rule right now."}</p>
+    <p class="dim">Totals tags use their own cutoff: green = +2% or better a bet. These rules were picked from the same games their records come from, so the records are flattered${TOT_BETS ? "; keep stakes small until new games confirm them" : ". On games whose prices and goalies were saved before the start they only about broke even, so they are tracked here and not bet until new games prove them"}.</p>`;
 }
 // §7: venue and opponent-type splits, shrunk toward the team's overall rate: n ÷ (n + 10) × split + 10 ÷ (n + 10) × overall
 const EM_K = 10;
@@ -7854,13 +7878,13 @@ function emSection(g, C, K) {
     wt = k => { const a = (WS[k] || {}).test, b = (WS[k] || {}).new, n = x => x ? x.w + x.l + (x.p || 0) : 0; return gTag((a ? a.u : 0) + (b ? b.u : 0), n(a) + n(b), 0.02); };
   const watch = `<details class="ndsec"><summary><b>Totals watch list${W && W.out.length ? `: <span class="dec dec-NEWS">${W.out.map(w => `${w.side} ${W.L}`).join(" · ")}</span>` : ""}</b></summary><ul class="ndchk">
     ${W ? (W.out.length ? W.out.map(w => `<li><b>${w.name}: ${w.side} ${W.L}</b> <span class="dim">· ${w.why}</span></li>`).join("") : `<li class="dim">No watch idea applies to this game.</li>`) +
-      (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ went 95–110 (−26u) through Nov 24.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
+      (W.underWarn ? `<li>⚠ <b>Line ${W.L}:</b> unders at 6.5+ are ${lcRec((WS.under65 || {}).all)} this season.</li>` : "") : `<li class="dim">No total price for this game.</li>`}
     <li>${wt("b2b")}<b>Back-to-back over:</b> tested games ${wr("b2b", "test")} · new games since Dec 3 ${wr("b2b", "new")}</li>
     <li>${wt("gap")}<b>Total gap 0.70+:</b> tested games ${wr("gap", "test")} · new games since Dec 3 ${wr("gap", "new")}</li>
     <li>${wt("price")}<b>Over at −120 or better</b> (from your Dec 3 totals sheet): tested games ${wr("price", "test")} · new games since Dec 3 ${wr("price", "new")}</li>
     <li>${wt("hi")}<b>Over at a 6.5+ line</b> (added Dec 17): tested games ${wr("hi", "test")} · new games since Dec 3 ${wr("hi", "new")}</li>
     <li>${wt("weakg")}<b>Both goalies weak → over</b> (added Dec 17; check the starters are confirmed): tested games ${wr("weakg", "test")} · new games since Dec 3 ${wr("weakg", "new")}</li>
-    ${(() => { const S = totRuleSeason(), H = totRulesOf(W); return TOT_RULES.map(T => `<li>${H.includes(T) ? `<span class="dec dec-BET">BET Over ${W.L}</span> ` : ""}<b>Totals rule · ${T.name}:</b> ${totRuleRec(S[T.id])}</li>`).join(""); })()}
+    ${(() => { const S = totRuleSeason(), H = totRulesOf(W); return TOT_RULES.map(T => `<li>${H.includes(T) ? `<span class="dec dec-${TOT_BETS ? "BET" : "WATCH"}">${TOT_BETS ? "BET" : "👁 WATCH"} Over ${W.L}</span> ` : ""}<b>Totals rule · ${T.name}:</b> ${totRuleRec(S[T.id])}</li>`).join(""); })()}
     <li>${wt("recent")}<b>Recent totals 0.75+ over the line</b> (added Dec 17): tested games ${wr("recent", "test")} · new games since Dec 3 ${wr("recent", "new")}</li>
     <li class="dim">Tags here use tested + new games together. Totals have their own cutoff: <span class="gtag gtag-g">Winning</span>+2% or better a bet · <span class="gtag gtag-y">Middle</span>−3% to +2% · <span class="gtag gtag-r">Losing</span>worse than −3%.</li>
     <li class="dim">From the same sheet, tested and losing through Nov 24: unders at 6.5 (95–110), unders when a top-5 defense plays (43–54), unders after low-scoring last games (37–47), unders when both regular goalies start (34–44).</li></ul>
@@ -8157,7 +8181,7 @@ function glanceOf(g) {
   try { odCands(g).forEach(c => { const V = oneVerdict(c);
     if (V.tier !== "PASS") o.bets.push({ c, V });
     else if (c.kind === "pl" && c.home && c.ck && c.ck.projW && c.ck.rg && c.ck.gk) o.skip.push({ c, V }); }); } catch {}
-  try { const C = NFW.card(g); if (C) { const W = emWatchOf(g, C); if (W && W.out.length) o.watch = W; const H = totRulesOf(W); if (H.length) o.tot = { W, H }; } } catch {}
+  try { const C = NFW.card(g); if (C) { const W = emWatchOf(g, C); if (W && W.out.length) o.watch = W; const H = totBetsOf(W); if (H.length) o.tot = { W, H }; } } catch {}
   o.bets.sort((a, b) => OD_ORD[a.V.tier] - OD_ORD[b.V.tier]);
   return o;
 }
@@ -8260,7 +8284,7 @@ function glanceStrip() {
     : `<span class="dim">No games in the next 30 hours.</span>`;
   box.hidden = false;
   box.innerHTML = `<div class="gl-head"><span class="gl-title">At a glance</span><span class="gl-sum">${head}</span></div>
-    ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge 0.5+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
+    ${bets.length ? `<ul class="gl-list">${bets.map(betRow).join("")}</ul>` : up.length ? `<p class="gl-empty">No pick passes the Rating edge ${RATE_MIN}+ rule in these games yet. Lines and starting goalies firm up on game day.</p>` : ""}
     ${tots.length ? `<ul class="gl-list">${tots.map(({ g, W, H }) => `<li class="gl-row gl-BET"><span class="dec dec-BET">TOTALS RULE</span><span class="gl-pick">Over ${W.L} ${fmtOdds(W.P.tot.p[0])}</span>${finalTag(g)}<span class="gl-tag">${H.map(T => T.name).join(" · ")}</span><span class="gl-game">${game(g)}</span>${totWarn(g) ? `<span class="gl-note">⚠ ${totWarn(g)}</span>` : ""}</li>`).join("")}</ul>` : ""}
     ${skips.length ? `<p class="gl-skip"><span class="dec dec-PASS">PASS</span> home pick with our goalie better (skip rule): ${skips.map(s => `<b>${s.c.pick}</b> <span class="dim">(${s.g.a} @ ${s.g.h})</span>${s.V.skipOpen ? ` <span class="gl-note">⚠ check goalies: a backup start could make it a bet</span>` : ""}`).join(", ")}</p>` : ""}
     ${watch.length ? `<details class="gl-watch" open><summary><span class="dec dec-WATCH">👁 WATCH</span> Totals watch: ${watch.length} game${watch.length === 1 ? "" : "s"} <span class="dim">· watch only, not bets</span></summary><ul class="gl-list">${watch.map(({ g, W }) => `<li class="gl-row gl-W"><span class="dec dec-WATCH">👁 WATCH</span>${glWatchTxt(W)}<span class="gl-game">${game(g)}</span>${W.out.some(w => w.k === "weakg") && [NFW.card(g).fc.GA, NFW.card(g).fc.GH].some(x => x.status !== "Confirmed") ? `<span class="gl-note">⚠ both goalies weak uses the projected starters: check they're confirmed</span>` : ""}</li>`).join("")}</ul></details>` : ""}
@@ -8308,9 +8332,9 @@ if (NHL) {
   const key = document.createElement("details"); key.className = "pagekey"; let pkOpen = true; try { pkOpen = localStorage.getItem(KEY + "pkclosed") !== "1"; } catch {} key.open = pkOpen;
   key.addEventListener("toggle", () => { try { localStorage.setItem(KEY + "pkclosed", key.open ? "0" : "1"); } catch {} });
   key.innerHTML = `<summary><h2>How to read your bets</h2> <span class="dim">· tap to hide or show</span></summary><ol class="pk-steps">
-    <li><span class="dec dec-TOP">★ TOP BET</span> <b>is the bet.</b> The puck line pick passed the Rating edge 0.5+ rule.</li>
+    <li><span class="dec dec-TOP">★ TOP BET</span> <b>is the bet.</b> The puck line pick passed the Rating edge 0.6+ rule.</li>
     <li><span class="dec dec-NEWS">TOP BET · check goalies</span> <b>is the same bet, but wait.</b> Bet it only once both starting goalies are confirmed. <b>FINAL BET ✓</b> on a game card means goalies and lineups are confirmed.</li>
-    <li><span class="dec dec-BET">BET</span> or <span class="dec dec-BET">TOTALS RULE</span> on an <b>Over</b> <b>is an over bet</b> from the totals rules (smaller stakes: newer rules). In <b>This week's picks</b> every rule bet shows as <span class="dec dec-BET">BET</span>; <b>· A</b> or <b>· B+</b> after it is the puck line grade (A = the xG matchup is on our side too).</li>
+    <li><b>Over/unders are watch only</b> since Dec 27, not bets. In <b>This week's picks</b> every rule bet shows as <span class="dec dec-BET">BET</span>; <b>· A</b> or <b>· B+</b> after it is the puck line grade (A = the xG matchup is on our side too).</li>
     <li><span class="dec dec-WATCH">👁 WATCH</span> and <span class="dec dec-PASS">PASS</span> <b>are not bets.</b> Watch = a totals idea still being tested.</li></ol>
     <p class="dim pk-more">Scroll down for this week's results and every pick. The rules, your own bets, the season records and how it all works are folded at the bottom: tap one to open it.</p>`;
   fin.prepend(key);
